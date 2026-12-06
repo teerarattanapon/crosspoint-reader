@@ -6,6 +6,7 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -19,22 +20,22 @@
 #include "components/icons/library.h"
 #include "components/icons/recent.h"
 #include "components/icons/settings2.h"
-#include "components/icons/sleepcat.h"
 #include "components/icons/transfer.h"
 #include "fontIds.h"
 
 namespace {
 constexpr int hPaddingInSelection = 6;
 constexpr int cornerRadius = 6;
-constexpr int kCarouselGap = 8;
-constexpr int kVisibleCovers = 3;
-constexpr float kCoverAspect = 3.0f / 4.0f;  // wider than 2:3 so titles get more room
 constexpr int kMenuIconSize = 32;
 constexpr int kMenuCols = 2;
-constexpr int kFocusScaleNum = 5;
-constexpr int kFocusScaleDen = 4;  // selected = base * 5/4
-constexpr int kSleepCatSize = 96;
-constexpr int kWelcomeTitleGap = 8;
+constexpr int kSideGap = 10;       // focused cover to a neighbour
+constexpr int kSideEdge = 4;       // neighbour to the screen edge
+constexpr int kFocusRing = 3;      // selection ring, drawn in the focused tile's padding
+constexpr int kProgressBarH = 8;
+constexpr int kProgressInset = 24;
+constexpr int kDot = 8;
+constexpr int kDotFocusW = 20;
+constexpr int kDotGap = 8;
 
 const uint8_t* catPoseIcon(const UIIcon icon) {
   switch (icon) {
@@ -58,26 +59,9 @@ const uint8_t* catPoseIcon(const UIIcon icon) {
   }
 }
 
-struct CarouselGeometry {
-  int baseW;
-  int baseH;
-  int focusW;
-  int focusH;
-};
-
-CarouselGeometry carouselGeometry(const int innerWidth) {
-  CarouselGeometry g{};
-  const int slotW = std::max(1, (innerWidth - (kVisibleCovers - 1) * kCarouselGap) / kVisibleCovers);
-  g.baseW = slotW;
-  g.baseH = std::max(1, static_cast<int>(static_cast<float>(slotW) / kCoverAspect + 0.5f));
-  g.focusH = (g.baseH * kFocusScaleNum) / kFocusScaleDen;
-  g.focusW = std::min(innerWidth, slotW + slotW / 4);
-  if (g.focusH > CatPoseMetrics::kFocusCoverH) {
-    g.focusH = CatPoseMetrics::kFocusCoverH;
-    g.baseH = (g.focusH * kFocusScaleDen) / kFocusScaleNum;
-  }
-  return g;
-}
+// A cover tile is the 2:3 cover plus hPaddingInSelection on every side.
+int tileWidthForHeight(const int tileH) { return (tileH - 2 * hPaddingInSelection) * 2 / 3 + 2 * hPaddingInSelection; }
+int tileHeightForWidth(const int tileW) { return (tileW - 2 * hPaddingInSelection) * 3 / 2 + 2 * hPaddingInSelection; }
 
 void drawCoverCell(GfxRenderer& renderer, const RecentBook& book, const int tileX, const int tileY, const int tileW,
                    const int tileH, const int thumbHeight) {
@@ -114,43 +98,68 @@ void drawCoverCell(GfxRenderer& renderer, const RecentBook& book, const int tile
     constexpr int kIcon = 32;
     renderer.drawIcon(CoverIcon, innerX + (innerW - kIcon) / 2, innerY + (innerH - kIcon) / 2, kIcon);
   }
+  // Hairline frame so white covers keep an edge on the white page.
+  renderer.drawRect(innerX - 1, innerY - 1, innerW + 2, innerH + 2, true);
 }
 
-void drawCoverMeta(const GfxRenderer& renderer, const RecentBook& book, const int x, const int y, const int maxW,
-                   const bool selected) {
-  const auto titleStyle = selected ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-  const auto title = renderer.truncatedText(SMALL_FONT_ID, book.title.c_str(), maxW, titleStyle);
-  renderer.drawText(SMALL_FONT_ID, x, y, title.c_str(), true, titleStyle);
+void drawCenteredLine(const GfxRenderer& renderer, const int fontId, const char* text, const int left, const int width,
+                      const int y, const EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
+  const auto fitted = renderer.truncatedText(fontId, text, width, style);
+  const int w = renderer.getTextWidth(fontId, fitted.c_str(), style);
+  renderer.drawText(fontId, left + (width - w) / 2, y, fitted.c_str(), true, style);
+}
 
-  if (!book.author.empty()) {
-    const auto author = renderer.truncatedText(SMALL_FONT_ID, book.author.c_str(), maxW);
-    renderer.drawText(SMALL_FONT_ID, x, y + renderer.getLineHeight(SMALL_FONT_ID), author.c_str(), true);
+// Title, author and (when the reader has recorded it) chapter progress of the focused book, then the position dots.
+void drawFocusMeta(GfxRenderer& renderer, const RecentBook& book, const int left, const int width, const int top,
+                   const int dotsY, const int count, const int focus) {
+  int y = top;
+  drawCenteredLine(renderer, UI_12_FONT_ID, book.title.c_str(), left, width, y, EpdFontFamily::BOLD);
+  y += renderer.getLineHeight(UI_12_FONT_ID);
+  if (!book.author.empty()) drawCenteredLine(renderer, SMALL_FONT_ID, book.author.c_str(), left, width, y);
+  y += renderer.getLineHeight(SMALL_FONT_ID) + 6;
+
+  if (book.chapterPercent >= 0) {
+    const int barX = left + kProgressInset;
+    const int barW = std::max(1, width - 2 * kProgressInset);
+    renderer.drawRect(barX, y, barW, kProgressBarH, true);
+    const int fillW = barW * std::clamp(static_cast<int>(book.chapterPercent), 0, 100) / 100;
+    if (fillW > 0) renderer.fillRect(barX, y, fillW, kProgressBarH, true);
+    y += kProgressBarH + 4;
+
+    char text[48];
+    snprintf(text, sizeof(text), "%s %d%%", tr(STR_HOME_CHAPTER_PROGRESS), book.chapterPercent);
+    renderer.drawText(SMALL_FONT_ID, barX, y, text, true);
+    if (book.bookPercent >= 0) {
+      snprintf(text, sizeof(text), "%s %d%%", tr(STR_HOME_BOOK_PROGRESS), book.bookPercent);
+      renderer.drawText(SMALL_FONT_ID, barX + barW - renderer.getTextWidth(SMALL_FONT_ID, text), y, text, true);
+    }
+  }
+
+  if (count > 1) {
+    const int dotsW = (count - 1) * (kDot + kDotGap) + kDotFocusW;
+    int x = left + (width - dotsW) / 2;
+    for (int i = 0; i < count; i++) {
+      if (i == focus) {
+        renderer.fillRoundedRect(x, dotsY, kDotFocusW, kDot, kDot / 2, Color::Black);
+        x += kDotFocusW + kDotGap;
+      } else {
+        renderer.drawRoundedRect(x, dotsY, kDot, kDot, 1, kDot / 2, true);
+        x += kDot + kDotGap;
+      }
+    }
   }
 }
 }  // namespace
 
-void CatPoseTheme::drawHomeHeader(const GfxRenderer& renderer, const Rect rect, const char* title) const {
-  // Status line (battery / clock) as on every Lyra screen, then the cat and the welcome below it.
+void CatPoseTheme::drawHomeHeader(const GfxRenderer& renderer, const Rect rect, const char* /*title*/) const {
+  // Only the status line (battery / clock): the cover flow below takes the rest of the screen.
   const int statusH = CatPoseMetrics::values.batteryBarHeight + CatPoseMetrics::values.topPadding;
   LyraTheme::drawHeader(renderer, Rect{rect.x, rect.y, rect.width, statusH}, nullptr, nullptr, false);
-
-  const int pad = CatPoseMetrics::values.contentSidePadding;
-  const int catX = rect.x + pad;
-  const int catY = rect.y + statusH;
-  renderer.drawIcon(SleepCatIcon, catX, catY, kSleepCatSize);
-
-  const int titleFont = NOTOSANS_18_FONT_ID;
-  const int titleX = catX + kSleepCatSize + kWelcomeTitleGap;
-  const int titleY = catY + (kSleepCatSize - renderer.getTextHeight(titleFont)) / 2;
-  const char* text = (title && *title) ? title : tr(STR_WELCOME_BACK);
-  const auto fitted = renderer.truncatedText(titleFont, text, rect.x + rect.width - pad - titleX, EpdFontFamily::BOLD);
-  renderer.drawText(titleFont, titleX, titleY, fitted.c_str(), true, EpdFontFamily::BOLD);
 }
 
-int CatPoseTheme::homeCoverThumbHeight(const GfxRenderer& renderer) const {
-  // Thumbs are generated at the focused height so the selected cover stays sharp.
-  const Rect content = UITheme::getInstance().getContentArea(renderer);
-  return carouselGeometry(content.width - 2 * CatPoseMetrics::values.contentSidePadding).focusH;
+int CatPoseTheme::homeCoverThumbHeight(const GfxRenderer& /*renderer*/) const {
+  // Thumbs are generated for the focused cover; the neighbours are scaled down from the same file.
+  return CatPoseMetrics::kFlowCoverH - 2 * hPaddingInSelection;
 }
 
 void CatPoseTheme::drawRecentBookCover(GfxRenderer& renderer, const Rect rect,
@@ -161,84 +170,72 @@ void CatPoseTheme::drawRecentBookCover(GfxRenderer& renderer, const Rect rect,
   const int innerLeft = rect.x + pad;
   const int innerWidth = rect.width - 2 * pad;
   const int n = std::min(static_cast<int>(recentBooks.size()), CatPoseMetrics::values.homeRecentBooksCount);
-  const int sectionHeaderH = CatPoseMetrics::kSectionHeaderH;
+  const int headerY = rect.y + CatPoseMetrics::kFlowTopPad;
+  const int headerH = CatPoseMetrics::kFlowHeaderH;
+  const int coverTop = headerY + headerH;
+  const int coverH = CatPoseMetrics::kFlowCoverH;
 
-  // Section header: clock icon + "Recent Books".
-  const int headerY = rect.y + CatPoseMetrics::kSectionTopPad;
-  constexpr int kRecentIconSize = 32;
-  renderer.drawIcon(ClockIcon, innerLeft, headerY + (sectionHeaderH - kRecentIconSize) / 2, kRecentIconSize);
-  const int headerTextY = headerY + (sectionHeaderH - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
-  renderer.drawText(UI_12_FONT_ID, innerLeft + kRecentIconSize + 4, headerTextY, tr(STR_MENU_RECENT_BOOKS), true);
-
-  const int tileYBase = headerY + sectionHeaderH;
   if (n == 0) {
-    renderer.drawText(UI_12_FONT_ID, innerLeft, tileYBase + 20, tr(STR_NO_OPEN_BOOK), true);
+    renderer.drawText(UI_12_FONT_ID, innerLeft, coverTop + 20, tr(STR_NO_OPEN_BOOK), true);
     coverRendered = false;
     coverBufferStored = false;
     return;
   }
 
-  const auto g = carouselGeometry(innerWidth);
+  // The flow keeps its last focus while the selection is in the menu below.
+  int focus = lastLayoutFocus >= 0 ? std::min(lastLayoutFocus, n - 1) : 0;
+  if (selectorIndex >= 0 && selectorIndex < n) focus = selectorIndex;
 
-  // The carousel keeps its last focus while the selection is in the menu below.
-  int layoutFocus = lastLayoutFocus >= 0 ? std::min(lastLayoutFocus, n - 1) : 0;
-  if (selectorIndex >= 0 && selectorIndex < n) layoutFocus = selectorIndex;
+  const int centerW = tileWidthForHeight(coverH);
+  const int centerX = rect.x + (rect.width - centerW) / 2;
+  const int sideW = std::min(centerW * 2 / 3, centerX - (rect.x + kSideEdge) - kSideGap);
+  const int sideH = tileHeightForWidth(sideW);
+  const int sideY = coverTop + (coverH - sideH) / 2;
+  // Two books: the other one sits on the right only, so it is not drawn twice.
+  const int prev = n > 2 ? (focus + n - 1) % n : -1;
+  const int next = n > 1 ? (focus + 1) % n : -1;
 
-  std::vector<int> widths(n), heights(n), leftEdge(n);
-  int stripW = 0;
-  for (int i = 0; i < n; i++) {
-    const bool isFocus = i == layoutFocus;
-    widths[i] = isFocus ? g.focusW : g.baseW;
-    heights[i] = isFocus ? g.focusH : g.baseH;
-    leftEdge[i] = stripW;
-    stripW += widths[i] + (i + 1 < n ? kCarouselGap : 0);
-  }
-  const int focusCenter = leftEdge[layoutFocus] + widths[layoutFocus] / 2;
-  const int scroll = std::clamp(focusCenter - innerWidth / 2, 0, std::max(0, stripW - innerWidth));
+  // Decode the BMPs only when the cache is missing or was drawn for another focus; the selection ring and the
+  // meta text are overlaid on every frame.
+  if (!coverRendered || !bufferRestored || focus != lastLayoutFocus) {
+    renderer.fillRect(rect.x, rect.y, rect.width, rect.height, false);
 
-  const auto visible = [&](const int lx, const int w) { return lx + w > innerLeft && lx < innerLeft + innerWidth; };
+    constexpr int kRecentIconSize = 32;
+    renderer.drawIcon(ClockIcon, innerLeft, headerY + (headerH - kRecentIconSize) / 2, kRecentIconSize);
+    const int headerTextY = headerY + (headerH - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
+    renderer.drawText(UI_12_FONT_ID, innerLeft + kRecentIconSize + 4, headerTextY, tr(STR_MENU_RECENT_BOOKS), true);
+    char counter[16];
+    snprintf(counter, sizeof(counter), "%d / %d", focus + 1, n);
+    renderer.drawText(UI_12_FONT_ID, innerLeft + innerWidth - renderer.getTextWidth(UI_12_FONT_ID, counter),
+                      headerTextY, counter, true);
 
-  // Decode the BMPs only when the cache is missing or was drawn for another focus; selection and meta are
-  // overlaid on every frame.
-  const bool focusChanged = layoutFocus != lastLayoutFocus;
-  if (!coverRendered || !bufferRestored || focusChanged) {
-    renderer.fillRect(rect.x, tileYBase, rect.width, g.focusH + 4, false);
-    for (int i = 0; i < n; i++) {
-      const int lx = innerLeft + leftEdge[i] - scroll;
-      if (!visible(lx, widths[i])) continue;
-      drawCoverCell(renderer, recentBooks[i], lx, tileYBase + g.focusH - heights[i], widths[i], heights[i], g.focusH);
+    const int thumbH = homeCoverThumbHeight(renderer);
+    if (sideW > 2 * hPaddingInSelection) {
+      if (prev >= 0) drawCoverCell(renderer, recentBooks[prev], centerX - kSideGap - sideW, sideY, sideW, sideH, thumbH);
+      if (next >= 0) drawCoverCell(renderer, recentBooks[next], centerX + centerW + kSideGap, sideY, sideW, sideH, thumbH);
     }
-    lastLayoutFocus = layoutFocus;
+    drawCoverCell(renderer, recentBooks[focus], centerX, coverTop, centerW, coverH, thumbH);
+
+    lastLayoutFocus = focus;
     coverBufferStored = storeCoverBuffer && storeCoverBuffer();
     coverRendered = coverBufferStored;
   }
 
-  for (int i = 0; i < n; i++) {
-    const int w = widths[i];
-    const int h = heights[i];
-    const int lx = innerLeft + leftEdge[i] - scroll;
-    const int ly = tileYBase + g.focusH - h;
-    if (!visible(lx, w)) continue;
+  if (selectorIndex == focus) renderer.drawRect(centerX, coverTop, centerW, coverH, kFocusRing, true);
 
-    const bool selected = selectorIndex == i;
-    if (selected) {
-      // Paint only the padding ring so the cached cover pixels stay intact.
-      const int p = hPaddingInSelection;
-      const int midH = h - 2 * p;
-      renderer.fillRectDither(lx, ly, w, p, Color::LightGray);
-      renderer.fillRectDither(lx, ly + h - p, w, p + 4, Color::LightGray);
-      if (midH > 0) {
-        renderer.fillRectDither(lx, ly + p, p, midH, Color::LightGray);
-        renderer.fillRectDither(lx + w - p, ly + p, p, midH, Color::LightGray);
-      }
-    }
-    drawCoverMeta(renderer, recentBooks[i], lx + 2, tileYBase + g.focusH + 4, std::max(1, w - 2), selected);
-  }
+  const int dotsY = coverTop + coverH + CatPoseMetrics::kFlowMetaH - kDot - 4;
+  drawFocusMeta(renderer, recentBooks[focus], innerLeft, innerWidth, coverTop + coverH + 6, dotsY, n, focus);
 }
 
-void CatPoseTheme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, const int buttonCount,
-                                  const int selectedIndex, const std::function<std::string(int index)>& buttonLabel,
-                                  const std::function<UIIcon(int index)>& rowIcon) const {
+namespace {
+// One source for the home menu grid, shared by drawing and touch hit-testing so taps land on the tile drawn there.
+struct MenuGrid {
+  int left, top, tileW, rowH, gap;
+  int tileX(const int i) const { return left + (i % kMenuCols) * (tileW + gap); }
+  int tileY(const int i) const { return top + (i / kMenuCols) * (rowH + gap); }
+};
+
+MenuGrid menuGrid(const Rect rect, const int buttonCount) {
   const int pad = CatPoseMetrics::values.contentSidePadding;
   const int gap = CatPoseMetrics::values.menuSpacing;
   const int rows = (buttonCount + kMenuCols - 1) / kMenuCols;
@@ -246,13 +243,35 @@ void CatPoseTheme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, const 
   const int maxRowH = rows > 0 ? (available - (rows - 1) * gap) / rows : CatPoseMetrics::values.menuRowHeight;
   const int rowH = std::min(CatPoseMetrics::values.menuRowHeight, std::max(56, maxRowH));
   const int innerW = rect.width - 2 * pad;
-  const int tileW = (innerW - gap) / kMenuCols;
+  return MenuGrid{rect.x + pad, rect.y + 8, (innerW - gap) / kMenuCols, rowH, gap};
+}
+}  // namespace
+
+int CatPoseTheme::menuIndexAt(const GfxRenderer& /*renderer*/, const Rect rect, const int buttonCount, const int x,
+                              const int y) const {
+  const MenuGrid g = menuGrid(rect, buttonCount);
+  // The gap between tiles goes to the nearer tile, so a finger landing between two never does nothing.
+  for (int i = 0; i < buttonCount; ++i) {
+    const int tx = g.tileX(i) - g.gap / 2;
+    const int ty = g.tileY(i) - g.gap / 2;
+    if (x >= tx && x < tx + g.tileW + g.gap && y >= ty && y < ty + g.rowH + g.gap) return i;
+  }
+  return -1;
+}
+
+void CatPoseTheme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, const int buttonCount,
+                                  const int selectedIndex, const std::function<std::string(int index)>& buttonLabel,
+                                  const std::function<UIIcon(int index)>& rowIcon) const {
+  const int pad = CatPoseMetrics::values.contentSidePadding;
+  const MenuGrid g = menuGrid(rect, buttonCount);
+  const int rowH = g.rowH;
+  const int tileW = g.tileW;
 
   renderer.drawLine(rect.x + pad, rect.y, rect.x + rect.width - pad - 1, rect.y, 1, true);
 
   for (int i = 0; i < buttonCount; ++i) {
-    const int tileX = rect.x + pad + (i % kMenuCols) * (tileW + gap);
-    const int tileY = rect.y + 8 + (i / kMenuCols) * (rowH + gap);
+    const int tileX = g.tileX(i);
+    const int tileY = g.tileY(i);
 
     if (selectedIndex == i) {
       renderer.fillRoundedRect(tileX, tileY, tileW, rowH, cornerRadius, Color::LightGray);

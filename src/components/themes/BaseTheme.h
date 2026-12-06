@@ -54,6 +54,7 @@ struct ThemeMetrics {
   int listScrollWidth;     // scroll indicator thickness
   int listScrollSide;      // 0 = right edge, 1 = left edge
   bool listTitleBold;      // bold row titles (RoundedRaff)
+  bool listSeparator = false;  // light-grey rule between rows (CatPose)
   // FreeInkUI header shape, same contract as the list fields above.
   int headerSidePadding;    // title text inset
   int headerUnderlineSize;  // bottom rule thickness (Lyra), 0 = none
@@ -83,6 +84,12 @@ struct ThemeMetrics {
   int homeRecentBooksCount;
   bool homeContinueReadingInMenu;
   int homeMenuTopOffset;
+  // Classic home only: recent books as a cover flow. Front Left/Right flip the
+  // books, Up/Down (side buttons) walk the menu (CatPose).
+  bool homeCoverFlow = false;
+  // CatPose screen layouts beyond home: the reader menu as a bottom sheet over the page, the chapter list with
+  // read ticks and the current chapter's progress, settings category tabs, library covers and file badges.
+  bool catPoseLayouts = false;
 
   int buttonHintsHeight;
   int sideButtonHintsWidth;
@@ -254,6 +261,14 @@ class BaseTheme {
   // grid from this, so hit bands always match the visuals (RoundedRaff derives
   // its row height from the font, not the metrics table).
   virtual int getMenuRowHeight(const GfxRenderer& renderer) const;
+  // Themes whose home menu is not one row per item (CatPose's two-column grid) map a touch point to the item drawn
+  // there, using the same geometry as drawButtonMenu. Returns -1 when the point misses every item. hasMenuHitTest()
+  // false keeps HomeActivity on the row-band math built from getMenuRowHeight.
+  virtual bool hasMenuHitTest() const { return false; }
+  virtual int menuIndexAt(const GfxRenderer& /*renderer*/, Rect /*rect*/, int /*buttonCount*/, int /*x*/,
+                          int /*y*/) const {
+    return -1;
+  }
   // Also draws the wall clock opposite the battery when the user enabled
   // SETTINGS.clockShowInHeader and an RTC is present. On touch boards a
   // tappable back button leads the band (see HeaderBackTapTarget); root

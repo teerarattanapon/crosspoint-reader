@@ -4,28 +4,42 @@
 
 class GfxRenderer;
 
-// CatPose home: sleeping-cat welcome band, a carousel of recent books (focused cover +25%) and a 2-column menu grid.
+// CatPose home: status line, a cover flow of the recent books (front Left/Right flip covers; one large cover in the
+// middle, its neighbours beside it) with the focused book's reading progress, and a 2-column menu grid below.
 // Every other screen keeps Lyra styling.
 namespace CatPoseMetrics {
-constexpr int kSectionTopPad = 10;
-constexpr int kSectionHeaderH = 36;
-constexpr int kCoverMetaH = 58;
-constexpr int kBaseCoverH = 120;                     // sized for ~3 visible covers
-constexpr int kFocusCoverH = (kBaseCoverH * 5) / 4;  // selected cover is 25% larger
-constexpr int kCoverTileH = kSectionTopPad + kSectionHeaderH + kFocusCoverH + kCoverMetaH;
+constexpr int kStatusRowH = 28;   // battery line
+constexpr int kFlowTopPad = 4;
+constexpr int kFlowHeaderH = 34;  // "Recent books" + "2 / 5"
+constexpr int kFlowCoverH = 390;  // focused cover tile, selection padding included (2:3 cover inside)
+constexpr int kFlowMetaH = 112;   // title, author, chapter bar + percentages, position dots
+constexpr int kFlowTileH = kFlowTopPad + kFlowHeaderH + kFlowCoverH + kFlowMetaH;
 
 constexpr ThemeMetrics values = [] {
   ThemeMetrics v = LyraMetrics::values;
   v.topPadding = 5;
   v.contentSidePadding = 16;
-  v.homeTopPadding = 124;  // status row + 96px cat below
-  v.homeCoverHeight = kBaseCoverH;
-  v.homeCoverTileHeight = kCoverTileH;
-  v.homeRecentBooksCount = 5;
+  v.homeTopPadding = kStatusRowH;
+  v.homeCoverHeight = kFlowCoverH;
+  v.homeCoverTileHeight = kFlowTileH;
+  v.homeRecentBooksCount = 10;  // RecentBooksStore::MAX_RECENT_BOOKS
   v.homeMenuTopOffset = 0;
-  v.menuRowHeight = 136;
+  v.homeCoverFlow = true;
+  v.catPoseLayouts = true;
+  v.menuRowHeight = 56;
   v.menuSpacing = 8;
   v.buttonHintsHeight = 32;
+  // Lists and headers app-wide (CatPose design): 48px rows inset 10px, 14px text padding, 10px corners, the
+  // selected row filled black, light-grey rules between rows, left-aligned titles.
+  v.listRowHeight = 48;
+  v.listRowGap = 0;
+  v.listRowRadius = 10;
+  v.listInset = 10;
+  v.listSidePadding = 14;
+  v.listSelectionStyle = 0;  // invert fill
+  v.listSeparator = true;
+  v.headerTitleAlign = 0;    // left
+  v.headerUnderlineSize = 0;  // each screen draws its own rule under its sub-header (design)
   return v;
 }();
 }  // namespace CatPoseMetrics
@@ -40,8 +54,10 @@ class CatPoseTheme : public LyraTheme {
                       const std::function<std::string(int index)>& buttonLabel,
                       const std::function<UIIcon(int index)>& rowIcon) const override;
   int homeCoverThumbHeight(const GfxRenderer& renderer) const override;
+  bool hasMenuHitTest() const override { return true; }
+  int menuIndexAt(const GfxRenderer& renderer, Rect rect, int buttonCount, int x, int y) const override;
 
  private:
-  // Carousel focus the cached cover buffer was drawn for; a new focus redraws the covers.
+  // Book the cached cover buffer was drawn around; a new focus redraws the covers.
   mutable int lastLayoutFocus = -1;
 };

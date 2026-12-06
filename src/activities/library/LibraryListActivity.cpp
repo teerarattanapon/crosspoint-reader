@@ -1,5 +1,6 @@
 #include "LibraryListActivity.h"
 
+#include <Bitmap.h>
 #include <BoardConfig.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
@@ -24,6 +25,9 @@
 #include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
+#include "components/icons/catposeIcons.h"
+#include "components/themes/catpose/CatPoseDraw.h"
+#include "components/themes/catpose/CatPoseListRows.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 
@@ -844,6 +848,16 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
   props.headerUnderline = false;
+  // CatPose (design): a 48x72 cover slot before the text, bold title, author, then a progress line, so rows are
+  // taller and sit on the theme's rules instead of gaps.
+  const bool catPoseRows = UITheme::getInstance().getMetrics().catPoseLayouts && !groupsCollapsed;
+  if (catPoseRows) {
+    props.rowHeight = 96;
+    props.rowGap = 0;
+    props.iconSize = 48;
+    props.textGap = 12;
+    props.labelText.bold = true;
+  }
   syncTabListViewport(screen, props);
 
   // Keep one extra entry in the reusable window for a clipped trailing row.
@@ -853,6 +867,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
+  winRecent.clear();
+  if (catPoseRows && winRecent.capacity() < cap) winRecent.reserve(cap);
 
   int rows = 0;
   int headers = 0;
@@ -898,6 +914,26 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     item.label = title.c_str();
     // Group headings stay bare; every book row gets its file-type icon.
     if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
+    if (catPoseRows) {
+      // The cover slot: a blank icon reserves it, drawCatPoseRowExtras paints the cover.
+      item.icon = fui::bitmapFromIcon(icon_cp_blank_24);
+      // Recent books carry a cover and progress. Index rows give the file name, recent rows the full path.
+      int8_t recent = -1;
+      const auto& books = RECENT_BOOKS.getBooks();
+      if (entry < pinnedCount()) {
+        recent = static_cast<int8_t>(entry);
+      } else if (!rowFile.empty()) {
+        for (size_t b = 0; b < books.size(); ++b) {
+          const std::string& p = books[b].path;
+          const size_t slash = p.find_last_of('/');
+          if (p.compare(slash == std::string::npos ? 0 : slash + 1, std::string::npos, rowFile) == 0) {
+            recent = static_cast<int8_t>(b);
+            break;
+          }
+        }
+      }
+      winRecent.push_back(recent);
+    }
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
     rows++;
@@ -909,7 +945,9 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   configureSwipeDelete(screen, props);
 #endif
+  const fui::Rect listRect = screen.body();
   screen.list(props);
+  if (catPoseRows) drawCatPoseRowExtras(screen, props, listRect, windowStart);
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
   const int next = nav.drawnRows;
   const auto body = screen.body();
@@ -920,6 +958,69 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   LOG_DBG("LIB", "page first=%d title=%s", rows > 0 ? winItems[0].actionValue : -1,
           rows > 0 ? winItems[0].label : "<none>");
 #endif
+}
+
+// Cover (the Home cover-flow thumbnail scaled into the slot; a grey tile when the book has none cached), then
+// under the author a 120px progress bar with the reading status. Progress is known only for recent books.
+void LibraryListActivity::drawCatPoseRowExtras(UiScreen& screen, const fui::ListProps& props, const fui::Rect& rect,
+                                               const int windowStart) const {
+  constexpr int kCoverW = 48;
+  constexpr int kCoverH = 72;
+  constexpr int kBarW = 120;
+  const auto& books = RECENT_BOOKS.getBooks();
+  const int thumbH = GUI.homeCoverThumbHeight(renderer);
+  catpose::forEachDrawnRow(screen.target(), props, rect,
+                           [&](const int index, const fui::ListItem&, const fui::Rect& row,
+                               const fui::ListRowLayout& layout) {
+    const size_t slot = static_cast<size_t>(index - windowStart);
+    const int recent = slot < winRecent.size() ? winRecent[slot] : -1;
+    const RecentBook* book = recent >= 0 && recent < static_cast<int>(books.size()) ? &books[recent] : nullptr;
+    const bool selected = props.selectedIndex == index;
+    const int sidePad = props.sidePadding < 0 ? 8 : props.sidePadding;
+    const int coverX = row.x + sidePad;
+    const int coverY = row.y + (row.height - kCoverH) / 2;
+
+    bool drewCover = false;
+    if (book && !book->coverBmpPath.empty() && thumbH > 0) {
+      HalFile file;
+      if (Storage.openFileForRead("LIB", UITheme::getCoverThumbPath(book->coverBmpPath, thumbH), file)) {
+        Bitmap bitmap(file);
+        if (bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+          const float scale = std::min(static_cast<float>(kCoverW) / bitmap.getWidth(),
+                                       static_cast<float>(kCoverH) / bitmap.getHeight());
+          const int w = std::max(1, static_cast<int>(bitmap.getWidth() * scale + 0.5f));
+          const int h = std::max(1, static_cast<int>(bitmap.getHeight() * scale + 0.5f));
+          renderer.fillRect(coverX, coverY, kCoverW, kCoverH, false);
+          renderer.drawBitmap(bitmap, coverX + (kCoverW - w) / 2, coverY + (kCoverH - h) / 2, w, h);
+          drewCover = true;
+        }
+        file.close();
+      }
+    }
+    if (!drewCover) {
+      renderer.fillRect(coverX, coverY, kCoverW, kCoverH, false);
+      renderer.fillRectDither(coverX, coverY, kCoverW, kCoverH, Color::LightGray);
+    }
+    renderer.drawRoundedRect(coverX, coverY, kCoverW, kCoverH, 1, 3, true);
+
+    if (!book || book->bookPercent < 0) return;
+    const int percent = book->bookPercent;
+    char status[48];
+    if (percent >= 100) {
+      snprintf(status, sizeof(status), "%s", tr(STR_TOC_FINISHED));
+    } else if (percent == 0) {
+      snprintf(status, sizeof(status), "%s", tr(STR_LIB_UNREAD));
+    } else {
+      snprintf(status, sizeof(status), tr(STR_LIB_READ_PCT), percent);
+    }
+    const int textX = coverX + kCoverW + props.textGap;
+    const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int blockTop = row.y + (row.height - layout.labelHeight - layout.subtitleHeight) / 2;
+    const int lineY = std::min(blockTop + layout.labelHeight + layout.subtitleHeight + 2, row.y + row.height - smallH);
+    const int barW = std::min(kBarW, row.x + row.width - sidePad - textX - 80);
+    if (barW > 20) catpose::drawProgressBar(renderer, textX, lineY + (smallH - 6) / 2, barW, 6, percent, !selected);
+    renderer.drawText(SMALL_FONT_ID, textX + std::max(0, barW) + 8, lineY, status, !selected);
+  });
 }
 
 void LibraryListActivity::formatInitialHeading(uint32_t initial, std::string& out) {

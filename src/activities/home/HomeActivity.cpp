@@ -5,6 +5,7 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <HalGPIO.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -170,8 +171,24 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
     // The cover grid shares one slot size; generating at any other height
     // would rescale the dithered thumb at draw time and alias badly.
     const int thumbHeight = coverGridUi ? coverGridUi->thumbHeightFor() : coverHeight;
-    if (coverGridUi) {
+    // Cover flow (CatPose) uses the grid's loader too: it keeps the parser off the task stack, builds the thumb from
+    // the EPUB itself instead of needing the metadata cache, and never persists a cleared cover path. The path below
+    // wipes the stored path on any single failure (e.g. a transient OOM decoding the larger 378px thumb), so that
+    // book kept the placeholder until it was opened again.
+    const bool coverFlow = !coverGridUi && UITheme::getInstance().getMetrics().homeCoverFlow;
+    if (coverGridUi || coverFlow) {
+      const std::string before = book.coverBmpPath;
       loadGridCover(book, thumbHeight, showingLoading, popupRect);
+      if (coverFlow) {
+        // Write a recovered path back so other screens (library rows) find the thumb too.
+        if (before.empty() && !book.coverBmpPath.empty()) {
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
+        }
+        if (showingLoading || before != book.coverBmpPath) {
+          coverRendered = false;
+          requestUpdate();
+        }
+      }
       ++progress;
       if (showingLoading) GUI.fillPopupProgress(renderer, popupRect, progress * 100 / recentBooks.size());
       continue;
@@ -332,9 +349,69 @@ void HomeActivity::loop() {
     }
   };
 
+  const bool coverFlow = !coverGridUi && metrics.homeCoverFlow;
+  const int flowBooks = static_cast<int>(recentBooks.size());
+  if (selectorIndex >= 0 && selectorIndex < flowBooks) flowFocus = selectorIndex;
+  if (flowFocus >= flowBooks) flowFocus = 0;
+  // Moves within one band of the flat selectorIndex (books first, then the menu);
+  // a press while the selection sits in the other band enters this band first.
+  const auto flowCycle = [this](const int base, const int count, const int dir, const int entry) {
+    if (count <= 0) return;
+    int idx = selectorIndex - base;
+    if (idx < 0 || idx >= count) {
+      idx = entry;
+    } else {
+      idx = (idx + count + dir) % count;
+    }
+    selectorIndex = base + idx;
+    requestUpdate();
+  };
+
+  if (coverFlow) {
+    // Front Left/Right flip the covers (from the book in the middle when coming
+    // back from the menu); Up/Down (side buttons) walk the menu below.
+    const int menuItems = menuCount - flowBooks;
+    const auto flip = [&](const int dir) {
+      if (flowBooks > 0) {
+        flowCycle(0, flowBooks, dir, (flowFocus + flowBooks + dir) % flowBooks);
+      } else {
+        flowCycle(0, menuItems, dir, dir > 0 ? 0 : menuItems - 1);
+      }
+    };
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [&flip] { flip(-1); });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [&flip] { flip(+1); });
+    if (gpio.hasOnlyUpDownConfirm()) {
+      // Up/Down/OK only (Sticky): one flat walk, focused book then the menu tiles, wrapping. Moving onto the covers
+      // lands on the book in the middle; flipping between books stays on touch (tap a side cover or swipe).
+      const auto walk = [this, menuCount, flowBooks](const int dir) {
+        if (menuCount <= 0) return;
+        const int menuItems = menuCount - flowBooks;
+        // Positions: 0 = the flow (when there are books), then one per menu tile.
+        const int positions = (flowBooks > 0 ? 1 : 0) + menuItems;
+        int pos = selectorIndex < flowBooks ? 0 : selectorIndex - flowBooks + (flowBooks > 0 ? 1 : 0);
+        pos = (pos + positions + dir) % positions;
+        if (flowBooks > 0 && pos == 0) {
+          selectorIndex = flowFocus;
+        } else {
+          selectorIndex = flowBooks + pos - (flowBooks > 0 ? 1 : 0);
+        }
+        requestUpdate();
+      };
+      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&walk] { walk(-1); });
+      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&walk] { walk(+1); });
+    } else {
+      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&flowCycle, flowBooks, menuItems] {
+        flowCycle(flowBooks, menuItems, -1, menuItems - 1);
+      });
+      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&flowCycle, flowBooks, menuItems] {
+        flowCycle(flowBooks, menuItems, +1, 0);
+      });
+    }
+  }
+
   // Cover grid home splits navigation by button group (see below); the flat
   // next/previous cycle is for the classic list home only.
-  if (!coverGridUi) {
+  if (!coverGridUi && !coverFlow) {
     buttonNavigator.onNext([this, menuCount] {
       selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
       requestUpdate();
@@ -355,6 +432,12 @@ void HomeActivity::loop() {
   if (swipe == MappedInputManager::SwipeDir::Down) {
     selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
     requestUpdate();
+    return;
+  }
+  if (coverFlow && flowBooks > 0 &&
+      (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right)) {
+    const int dir = swipe == MappedInputManager::SwipeDir::Left ? +1 : -1;
+    flowCycle(0, flowBooks, dir, (flowFocus + flowBooks + dir) % flowBooks);
     return;
   }
 
@@ -412,6 +495,26 @@ void HomeActivity::loop() {
   // screen-relative getScreenWidth()/contentSidePadding here offset the touch
   // targets from the drawn covers by content.x on bezel-inset panels (EEGO A4).
   const Rect content = UITheme::getInstance().getContentArea(renderer);
+  if (coverFlow && flowBooks > 0) {
+    // Three touch columns over the flow: previous book, the one in the middle (opens it), next book.
+    const int third = std::max(1, content.width / 3);
+    int column = -1;
+    const auto flowTouch =
+        mappedInput.colTouch(column, content.x, third, 3, metrics.homeTopPadding,
+                             metrics.homeTopPadding + metrics.homeCoverTileHeight, third);
+    if (flowTouch == MappedInputManager::RowTouch::Tap) {
+      haptic_feedback::touchAction();
+      if (column == 1) {
+        selectorIndex = flowFocus;
+        activateSelection();
+      } else {
+        const int dir = column == 0 ? -1 : +1;
+        flowCycle(0, flowBooks, dir, (flowFocus + flowBooks + dir) % flowBooks);
+      }
+      return;
+    }
+    if (flowTouch == MappedInputManager::RowTouch::Down) return;
+  }
   const int coverColumnCount = std::max(1, metrics.homeRecentBooksCount);
   const int recentCount = std::min(static_cast<int>(recentBooks.size()), coverColumnCount);
   const int coverColumnWidth = (content.width - 2 * metrics.contentSidePadding) / coverColumnCount;
@@ -436,12 +539,38 @@ void HomeActivity::loop() {
   const int menuTop = metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
   const int renderedMenuCount =
       menuCount - (metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size()));
+  // Grid menus (CatPose): the theme maps the point with its drawing geometry. The row bands below assume one item
+  // per row, which sent a tap on a right-hand tile to the item below it (Settings opened Library).
+  if (GUI.hasMenuHitTest()) {
+    int tx = 0;
+    int ty = 0;
+    const bool down = mappedInput.wasScreenTouchDown(tx, ty);
+    const bool tap = !down && mappedInput.wasScreenTapped(tx, ty);
+    const int hit = (down || tap) ? GUI.menuIndexAt(renderer, menuRect(), renderedMenuCount, tx, ty) : -1;
+    if (hit >= 0) {
+      const int touchedIndex = metrics.homeContinueReadingInMenu ? hit : hit + static_cast<int>(recentBooks.size());
+      if (down) {
+        if (selectorIndex != touchedIndex) {
+          selectorIndex = touchedIndex;
+          requestUpdate();
+        }
+      } else {
+        selectorIndex = touchedIndex;
+        haptic_feedback::touchAction();
+        activateSelection();
+      }
+      return;
+    }
+  }
   int menuRow = -1;
   // Row height from the theme, not the metrics table: RoundedRaff draws
   // font-derived rows and the touch grid must match the visuals exactly.
   const int menuRowHeight = GUI.getMenuRowHeight(renderer);
-  const auto menuTouch = mappedInput.rowTouch(menuRow, menuTop, menuRowHeight + metrics.menuSpacing, renderedMenuCount,
-                                              0, INT32_MAX, menuRowHeight);
+  const auto menuTouch =
+      GUI.hasMenuHitTest()
+          ? MappedInputManager::RowTouch::None  // grid already tested above; row bands would mis-map it
+          : mappedInput.rowTouch(menuRow, menuTop, menuRowHeight + metrics.menuSpacing, renderedMenuCount, 0,
+                                 INT32_MAX, menuRowHeight);
   if (menuTouch != MappedInputManager::RowTouch::None) {
     const int touchedIndex =
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
@@ -466,7 +595,6 @@ void HomeActivity::loop() {
 void HomeActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
   // Content columns clear the bezel insets on rounded panels. The header
   // self-insets in drawHeader, so only the cover/menu need it here.
   const Rect content = UITheme::getInstance().getContentArea(renderer);
@@ -540,17 +668,16 @@ void HomeActivity::render(RenderLock&&) {
   }
 
   GUI.drawButtonMenu(
-      renderer,
-      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
-      static_cast<int>(menuItems.size()),
+      renderer, menuRect(), static_cast<int>(menuItems.size()),
       metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
       [&menuItems](int index) { return std::string(menuItems[index]); },
       [&menuIcons](int index) { return menuIcons[index]; });
 
-  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
-                                            tr(STR_DIR_DOWN));
+  // Cover flow: front Left/Right flip the books, so their hints read Left/Right.
+  const bool flowHints = metrics.homeCoverFlow && !recentBooks.empty();
+  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT),
+                                            flowHints ? tr(STR_DIR_LEFT) : tr(STR_DIR_UP),
+                                            flowHints ? tr(STR_DIR_RIGHT) : tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
@@ -563,6 +690,15 @@ void HomeActivity::render(RenderLock&&) {
     const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
     loadRecentCovers(themeThumbHeight > 0 ? themeThumbHeight : metrics.homeCoverHeight);
   }
+}
+
+Rect HomeActivity::menuRect() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect content = UITheme::getInstance().getContentArea(renderer);
+  return Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset,
+              content.width,
+              renderer.getScreenHeight() - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+                                            metrics.homeMenuTopOffset + metrics.buttonHintsHeight)};
 }
 
 void HomeActivity::onRecentBookSelected(const std::string& path) { activityManager.goToReader(path); }

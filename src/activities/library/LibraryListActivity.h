@@ -178,6 +178,11 @@ class LibraryListActivity final : public UiTabListActivity {
   std::vector<std::string> winTitles;
   std::vector<std::string> winAuthors;
   std::vector<std::string> winHeaders;
+  // CatPose rows: the RecentBooksStore entry behind each window row (-1 = not a recent book), for its cover and
+  // reading progress, painted after the list by drawCatPoseRowExtras().
+  std::vector<int8_t> winRecent;
+  void drawCatPoseRowExtras(UiScreen& screen, const freeink::ui::ListProps& props, const freeink::ui::Rect& rect,
+                            int windowStart) const;
 
   // Pinned overlay state: per store entry its RecentAsc row (0xFFFF when the
   // book is not in the index), and the current-direction rows to skip, sorted

@@ -40,6 +40,32 @@ class FileBrowserActivity final : public UiListActivity {
   static constexpr size_t ROW_NAME_BUF_SIZE = 512;  // NAME_BUFFER_SIZE + "[]" + terminator slack
   char rowNameBuf[ROW_NAME_BUF_SIZE]{};
   char rowExtBuf[16]{};
+  // CatPose layout: type badge or folder icon in the icon slot, a meta value per row (reading progress for
+  // recent books, file size, folder item count) and a breadcrumb instead of the bottom path band. Sizes and
+  // counts cost an SD open, so the visible rows' values are cached until the folder reloads.
+  struct MetaCacheEntry {
+    int16_t index = -1;
+    uint32_t value = 0;
+  };
+  static constexpr int META_CACHE_SIZE = 32;
+  MetaCacheEntry metaCache[META_CACHE_SIZE]{};
+  int metaCacheNext = 0;
+  char rowMetaBuf[40]{};
+  bool catPose() const;
+  uint32_t cachedMeta(int index);
+  void formatMeta(int index);
+  int breadcrumbHeight() const;
+  void drawBreadcrumb(int y) const;
+  // Breadcrumb chips above the current folder, as drawn this frame (drawChrome runs before buildScreen on the render
+  // task), so a tap on one jumps up to that folder. Depth = number of folders below the card root.
+  static constexpr freeink::ui::ActionId ACTION_CRUMB = ACTION_USER;
+  static constexpr int kMaxCrumbs = 16;
+  mutable freeink::ui::Rect crumbRects_[kMaxCrumbs]{};
+  mutable int16_t crumbDepth_[kMaxCrumbs]{};
+  mutable int crumbCount_ = 0;
+  void goToFolderDepth(int depth);
+  static void crumbActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  void drawCatPoseRowExtras(UiScreen& screen, const freeink::ui::ListProps& props, const freeink::ui::Rect& rect);
   static void provideRow(void* ctx, uint16_t index, freeink::ui::ListItem& item);
 
   // CJK fallback glyphs are prewarmed for a bounded window of rows around the

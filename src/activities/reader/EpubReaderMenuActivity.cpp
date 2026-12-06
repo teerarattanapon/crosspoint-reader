@@ -1,15 +1,23 @@
 #include "EpubReaderMenuActivity.h"
 
 #include <BlePageTurner.h>
+#include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalFrontlight.h>
 #include <I18n.h>
+
+#include <algorithm>
+#include <cstdio>
 
 #include "CrossPointSettings.h"
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
+#include "components/icons/catposeIcons.h"
+#include "components/icons/listIcons.h"
+#include "components/themes/catpose/CatPoseDraw.h"
+#include "fontIds.h"
 #include "util/PluginEvents.h"
 #include "util/SlideSwitch.h"
 
@@ -34,6 +42,7 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
 void EpubReaderMenuActivity::onEnter() {
   RenderLock lock;
   UiListActivity::onEnter();
+  app.on(ACTION_CLOSE, &EpubReaderMenuActivity::closeActionTrampoline, this);
   for (size_t i = 0; i < menuItems.size(); ++i) {
     if (menuItems[i].action == selectedAction) {
       nav.reset(static_cast<int>(i));
@@ -57,8 +66,60 @@ void EpubReaderMenuActivity::buildMenuRowItems() {
     fui::ListItem item;
     item.label = I18N.get(menuItems[i].labelId);
     item.actionValue = static_cast<int16_t>(i);
+    if (sheetMode()) {
+      const freeink::Icon* icon = nullptr;
+      switch (menuItems[i].action) {
+        case MenuAction::SELECT_CHAPTER: icon = &icon_cp_list_24; break;
+        case MenuAction::BOOKMARKS:
+        case MenuAction::TOGGLE_BOOKMARK: icon = &icon_bookmark_24; break;
+        case MenuAction::GO_TO_PERCENT: icon = &icon_cp_percent_24; break;
+        case MenuAction::TEXT_SETTINGS: icon = &icon_cp_type_24; break;
+        case MenuAction::ROTATE_SCREEN: icon = &icon_cp_rotate_24; break;
+        case MenuAction::GO_HOME: icon = &icon_cp_home_24; break;
+        case MenuAction::FOOTNOTES:
+        case MenuAction::SAVE_CLIPPING:
+        case MenuAction::VIEW_CLIPPINGS: icon = &icon_file_text_24; break;
+        case MenuAction::NIGHT_MODE: icon = &icon_moon_24; break;
+        case MenuAction::FRONTLIGHT: icon = &icon_sun_24; break;
+        case MenuAction::BLUETOOTH: icon = &icon_bluetooth_24; break;
+        case MenuAction::DICTIONARY: icon = &icon_book_24; break;
+        case MenuAction::AUTO_PAGE_TURN: icon = &icon_book_open_24; break;
+        case MenuAction::SCREENSHOT: icon = &icon_image_24; break;
+        case MenuAction::DISPLAY_QR: icon = &icon_smartphone_24; break;
+        case MenuAction::SYNC: icon = &icon_refresh_cw_24; break;
+        case MenuAction::DELETE_CACHE: icon = &icon_trash_2_24; break;
+      }
+      if (icon) item.icon = fui::bitmapFromIcon(*icon);
+      // The design's chevron on the row that opens another list.
+      if (menuItems[i].action == MenuAction::SELECT_CHAPTER) item.value = ">";
+    }
     menuRowItems[i] = item;
   }
+}
+
+bool EpubReaderMenuActivity::sheetMode() const { return UITheme::getInstance().getMetrics().catPoseLayouts; }
+
+int EpubReaderMenuActivity::sheetHeaderHeight() const {
+  return 16 + renderer.getLineHeight(UI_12_FONT_ID) + 6 + renderer.getLineHeight(SMALL_FONT_ID) + 12;
+}
+
+int EpubReaderMenuActivity::sheetTop() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int screenH = renderer.getScreenHeight();
+  const int rowH = std::max(metrics.listRowHeight, 48);
+  const int needed = kSheetBorder + sheetHeaderHeight() + 16 + static_cast<int>(menuItems.size()) * rowH +
+                     metrics.buttonHintsHeight;
+  // At most ~72% of the screen: the page stays visible above the sheet.
+  return std::max(screenH - needed, screenH * 28 / 100);
+}
+
+void EpubReaderMenuActivity::clearFrame() {
+  if (!sheetMode() || !keepBackdrop) {
+    renderer.clearScreen();
+    return;
+  }
+  const int top = sheetTop();
+  renderer.fillRect(0, top, renderer.getScreenWidth(), renderer.getScreenHeight() - top, false);
 }
 
 void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const bool hasFootnotes,
@@ -115,6 +176,13 @@ void EpubReaderMenuActivity::toggleBluetooth() {
   if (SETTINGS.ble.enabled) bleturner::requestConnect();
 }
 
+void EpubReaderMenuActivity::closeActionTrampoline(const fui::ActionEvent& /*event*/, void* user) {
+  auto* self = static_cast<EpubReaderMenuActivity*>(user);
+  if (self->optionPopup.isActive()) return;
+  self->app.clearTapFlash();
+  self->closeCancelled();
+}
+
 void EpubReaderMenuActivity::closeCancelled() {
   ActivityResult result;
   result.isCancelled = true;
@@ -140,6 +208,7 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
     optionPopup.show(StrId::STR_ORIENTATION, orientationLabels.data(), static_cast<int>(orientationLabels.size()),
                      pendingOrientation, [this](int idx) {
                        pendingOrientation = idx;
+                       keepBackdrop = false;
                        // Rotate the menu immediately. Only the renderer turns;
                        // SETTINGS.orientation stays unchanged so the reader's
                        // result handler still detects the change and reflows.
@@ -208,6 +277,15 @@ bool EpubReaderMenuActivity::handleButtons() {
 void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const bool sheet = sheetMode();
+  if (sheet) {
+    // Rows below the sheet header (drawn in drawChrome), above the button hints.
+    screen.setContentMarginFromScreen(fui::Insets{
+        static_cast<int16_t>(sheetTop() + kSheetBorder + sheetHeaderHeight() + 8),
+        static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width) + 2),
+        static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + 8),
+        static_cast<int16_t>(safe.x + 2)});
+  } else {
   // Content: the safe area minus the header band GUI.drawHeader paints.
   screen.setContentMarginFromScreen(fui::Insets{
       static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
@@ -215,6 +293,7 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
       static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
 
   // Progress summary where the old sub-header band sat.
+  {
   std::string progressLine;
   if (totalPages > 0) {
     progressLine = std::string(tr(STR_CHAPTER_PREFIX)) + std::to_string(currentPage) + "/" +
@@ -224,7 +303,9 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   const fui::Rect band = screen.takeTop(static_cast<int16_t>(metrics.tabBarHeight));
   const int16_t pad = screen.theme().headerSidePadding;
   screen.target().text(band.inset(fui::Insets{0, pad, 0, pad}), progressLine.c_str(), screen.theme().smallText);
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  }
 
   // menuRowItems's labels/actionValue were set once in the constructor (see
   // buildMenuRowItems()); only rows with live values need refreshing here.
@@ -251,20 +332,75 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   props.valueInset = 8;               // air between the value and the row edge
   // Label at the value's font size: both sides of the row read as one unit.
   // maxLines=2 also marks the style caller-owned (see textStyleUnset).
-  props.labelText = screen.theme().smallText;
-  props.labelText.maxLines = 2;
+  if (!sheet) {
+    props.labelText = screen.theme().smallText;
+    props.labelText.maxLines = 2;
+  }
   syncListViewport(screen, props);
   screen.list(props);
+  if (sheet) {
+    // The reader page still showing above the sheet: tapping it closes the menu.
+    const fui::Rect backdrop{0, 0, static_cast<int16_t>(renderer.getScreenWidth()), static_cast<int16_t>(sheetTop())};
+    screen.frame().hit(backdrop, ACTION_CLOSE, 0, fui::InputTouch);
+  }
 }
 
 void EpubReaderMenuActivity::drawChrome() {
+  if (sheetMode()) {
+    const int screenW = renderer.getScreenWidth();
+    const int screenH = renderer.getScreenHeight();
+    const int top = sheetTop();
+    renderer.drawRoundedRect(0, top, screenW, screenH - top, kSheetBorder, 18, true, true, false, false, true);
+
+    const int x = 22;
+    const int w = screenW - 2 * x;
+    int y = top + 16;
+    const auto heading = renderer.truncatedText(UI_12_FONT_ID, title.c_str(), w, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, x, y, heading.c_str(), true, EpdFontFamily::BOLD);
+    y += renderer.getLineHeight(UI_12_FONT_ID) + 6;
+
+    const int chapterPercent = totalPages > 0 ? std::clamp(currentPage * 100 / totalPages, 0, 100) : -1;
+    char line[96];
+    if (chapterPercent >= 0) {
+      snprintf(line, sizeof(line), "%s %d/%d \xC2\xB7 %s %d%% \xC2\xB7 %s %d%%", tr(STR_MENU_PAGE), currentPage,
+               totalPages, tr(STR_HOME_CHAPTER_PROGRESS), chapterPercent, tr(STR_HOME_BOOK_PROGRESS),
+               bookProgressPercent);
+    } else {
+      snprintf(line, sizeof(line), "%s %d%%", tr(STR_HOME_BOOK_PROGRESS), bookProgressPercent);
+    }
+    const int lineH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int textW = renderer.getTextWidth(SMALL_FONT_ID, line);
+    const int barW = w - textW - 10;
+    if (barW >= 40) {
+      catpose::drawProgressBar(renderer, x, y + (lineH - 8) / 2, barW, 8,
+                               chapterPercent >= 0 ? chapterPercent : bookProgressPercent);
+      renderer.drawText(SMALL_FONT_ID, x + w - textW, y, line, true);
+    } else {
+      renderer.drawText(SMALL_FONT_ID, x, y, line, true);
+    }
+    y += lineH + 12;
+    catpose::drawHairline(renderer, kSheetBorder, y, screenW - 2 * kSheetBorder);
+    return;
+  }
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the app.
   GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), title.c_str());
 }
 
+void EpubReaderMenuActivity::drawFooter() {
+  if (!sheetMode()) {
+    UiListActivity::drawFooter();
+    return;
+  }
+  const auto labels = mappedInput.mapLabels(tr(STR_CLOSE_MENU), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+}
+
 void EpubReaderMenuActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput)) {
+    keepBackdrop = false;  // the popup painted over the page
+    return;
+  }
 
   UiListActivity::render(std::move(lock));
 }

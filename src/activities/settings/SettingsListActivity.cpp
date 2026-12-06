@@ -5,6 +5,7 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
@@ -28,6 +29,16 @@ SettingsListActivity::SettingsListActivity(GfxRenderer& renderer, MappedInputMan
 void SettingsListActivity::onEnter() {
   UiListActivity::onEnter();
   rebuildRows();
+  // CatPose has no section list: the section screen's tabs replace it.
+  if (pendingSection == SettingsSection::End && UITheme::getInstance().getMetrics().catPoseLayouts) {
+    pendingSection = SettingsSection::General;
+  }
+  forwardOnly = pendingSection != SettingsSection::End;
+}
+
+void SettingsListActivity::render(RenderLock&& lock) {
+  if (forwardOnly) return;
+  UiListActivity::render(std::move(lock));
 }
 
 void SettingsListActivity::onExit() {
@@ -93,6 +104,11 @@ void SettingsListActivity::openSection(const SettingsSection section) {
     return;
   }
   startActivityForResult(std::move(activity), [this](const ActivityResult&) {
+    if (UITheme::getInstance().getMetrics().catPoseLayouts) {
+      onGoHome();
+      return;
+    }
+    forwardOnly = false;  // back from a reopened section: this list is the screen now
     rebuildRows();
     // A theme change inside the section must restyle this screen too.
     resetUi();

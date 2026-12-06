@@ -185,7 +185,7 @@ struct SettingInfo {
 // The rows of one SettingsSection; activating a row toggles/cycles it, opens
 // its option popup, or launches its sub-screen.
 class SettingsActivity final : public UiListActivity {
-  const SettingsSection section;
+  SettingsSection section;  // CatPose: the category tabs switch it in place
   std::vector<SettingInfo> settings;
 
   bool preserveQuickResumeTimeoutOn = false;
@@ -213,6 +213,25 @@ class SettingsActivity final : public UiListActivity {
   bool handleCustomInput() override;
   const char* headerTitle() const override;
   void drawFooter() override;
+  void drawChrome() override;
+  bool handleButtons() override;
+
+  // CatPose layout: category tabs under the title, plain value text on every row, and a reading-font preview box
+  // under the Reader rows. Tabs switch by front Left/Right, by tapping a cell, or (Up/Down/OK boards) by moving the
+  // focus up onto the tab strip and pressing OK.
+  static constexpr freeink::ui::ActionId ACTION_TAB = ACTION_USER;
+  static constexpr int kTabsShown = 4;
+  bool tabFocused = false;  // Up/Down/OK boards: the tab strip holds the button focus instead of a row
+  bool catPose() const;
+  int tabBandHeight() const;
+  int previewHeight() const;
+  int firstShownTab() const;
+  int shownTabCount() const;
+  // Screen rect of tab cell c (0-based among the shown cells); the whole strip when c < 0.
+  freeink::ui::Rect tabCellRect(int c) const;
+  void switchSection(int direction);
+  void selectSection(int index);
+  static void tabActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
  public:
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section);

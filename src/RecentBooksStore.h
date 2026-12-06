@@ -2,6 +2,7 @@
 #include <ArduinoJson.h>
 #include <PersistableStore.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,9 @@ struct RecentBook {
   std::string title;
   std::string author;
   std::string coverBmpPath;
+  // Reading progress recorded by the reader when it saves its position; -1 = not known yet.
+  int8_t chapterPercent = -1;
+  int8_t bookPercent = -1;
 
   bool operator==(const RecentBook& other) const { return path == other.path; }
 };
@@ -42,6 +46,10 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
   // Returns true if an entry was found and removed (no-op + false otherwise).
   // Persistence is best-effort: a failed save is logged, not reflected in the return.
   bool removeByPath(const std::string& path);
+
+  // Record the chapter/book percentages for an entry (in memory only; the reader persists on exit).
+  // Returns true if an entry matched and a value changed.
+  bool setProgress(const std::string& path, int chapterPercent, int bookPercent);
 
   // Repoint an entry's path (and coverBmpPath, if it lived under the old cache dir) after the
   // backing file and cache dir were moved on disk. No-op if no entry matches oldPath.

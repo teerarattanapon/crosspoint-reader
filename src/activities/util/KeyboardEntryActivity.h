@@ -133,6 +133,11 @@ class KeyboardEntryActivity : public Activity {
   bool backspaceUtf8();
   static size_t utf8Prev(const std::string& s, size_t pos);
   static size_t utf8Next(const std::string& s, size_t pos);
+  // Like utf8Prev/utf8Next, but a Thai base letter and the combining vowels/tone marks stacked on it move as one
+  // unit, so the cursor never splits them (the field draws the text before, under and after the cursor as separate
+  // runs, and a mark cut off from its letter renders detached). Backspace stays per code point.
+  static size_t clusterPrev(const std::string& s, size_t pos);
+  static size_t clusterNext(const std::string& s, size_t pos);
 
   freeink::ui::Rect keyboardRect() const;
 

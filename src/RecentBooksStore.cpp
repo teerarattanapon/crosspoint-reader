@@ -13,6 +13,8 @@ void RecentBooksStore::toJson(JsonDocument& doc) const {
     obj["title"] = book.title;
     obj["author"] = book.author;
     obj["coverBmpPath"] = book.coverBmpPath;
+    if (book.chapterPercent >= 0) obj["chapterPct"] = book.chapterPercent;
+    if (book.bookPercent >= 0) obj["bookPct"] = book.bookPercent;
   }
 }
 
@@ -29,10 +31,27 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
+    const int chapterPct = obj["chapterPct"] | -1;
+    const int bookPct = obj["bookPct"] | -1;
+    book.chapterPercent = static_cast<int8_t>(chapterPct >= 0 && chapterPct <= 100 ? chapterPct : -1);
+    book.bookPercent = static_cast<int8_t>(bookPct >= 0 && bookPct <= 100 ? bookPct : -1);
     recentBooks.push_back(book);
   }
 
   LOG_DBG("RBS", "Recent books loaded from file (%d entries)", getCount());
+  return true;
+}
+
+bool RecentBooksStore::setProgress(const std::string& path, const int chapterPercent, const int bookPercent) {
+  const auto it =
+      std::find_if(recentBooks.begin(), recentBooks.end(), [&](const RecentBook& book) { return book.path == path; });
+  if (it == recentBooks.end()) return false;
+  const auto clampPct = [](const int v) { return static_cast<int8_t>(v < 0 ? -1 : std::min(v, 100)); };
+  const int8_t chapter = clampPct(chapterPercent);
+  const int8_t book = clampPct(bookPercent);
+  if (it->chapterPercent == chapter && it->bookPercent == book) return false;
+  it->chapterPercent = chapter;
+  it->bookPercent = book;
   return true;
 }
 

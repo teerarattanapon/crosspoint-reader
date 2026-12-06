@@ -211,6 +211,13 @@ bool HalGPIO::hasEdgeSideButtons() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4Classic;
 }
 
+bool HalGPIO::hasOnlyUpDownConfirm() const {
+  const auto& in = BoardConfig::ACTIVE.input;
+  return hasTouch() && in.left == BoardConfig::PIN_UNASSIGNED && in.right == BoardConfig::PIN_UNASSIGNED &&
+         in.back == BoardConfig::PIN_UNASSIGNED &&
+         in.adcLadderPin == BoardConfig::PIN_UNASSIGNED;
+}
+
 bool HalGPIO::isXteinkDevice() const {
   return BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX3 ||
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX3Uc8279 ||

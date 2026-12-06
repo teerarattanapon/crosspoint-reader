@@ -71,6 +71,19 @@ class EpubReaderMenuActivity final : public UiListActivity {
   bool handleButtons() override;
   // Header via GUI.drawHeader inside the safe area for the battery indicator.
   void drawChrome() override;
+  void drawFooter() override;
+  void clearFrame() override;
+
+  // CatPose: the menu is a bottom sheet over the reader page still in the frame buffer. The page stays until
+  // something else painted over it (a popup, a rotation); after that the whole frame is cleared.
+  bool sheetMode() const;
+  int sheetTop() const;
+  int sheetHeaderHeight() const;
+  static constexpr int kSheetBorder = 3;
+  bool keepBackdrop = true;
+  // A tap on the page above the sheet closes it (touch boards have no Back button; Back is the edge swipe).
+  static constexpr freeink::ui::ActionId ACTION_CLOSE = ACTION_USER;
+  static void closeActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   void closeCancelled();
 

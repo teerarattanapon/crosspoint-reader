@@ -9,6 +9,17 @@
 class EpubReaderChapterSelectionActivity final : public UiListActivity {
   std::shared_ptr<Epub> epub;
   int currentTocIndex = 0;
+  // Reading position for the CatPose layout: book percent in the sub-header, the current chapter's page and
+  // percent in its row. -1 / 0 when unknown.
+  int bookPercent = -1;
+  int chapterPage = 0;
+  int chapterPages = 0;
+  char currentValue[32] = {};
+  bool catPose() const;
+  int subHeaderHeight() const;
+  int footNoteHeight() const;
+  void drawCurrentChapterProgress(UiScreen& screen, const freeink::ui::ListProps& props,
+                                  const freeink::ui::Rect& rect) const;
 
   // Windowed row buffers: TOC entries are SD-backed (BookMetadataCache LUT
   // reads), so only the rows around the viewport are materialized. A
@@ -34,9 +45,11 @@ class EpubReaderChapterSelectionActivity final : public UiListActivity {
   bool handleButtons() override;
   // Header is drawn inside the safe area (not full-width like the base).
   void drawChrome() override;
+  void drawFooter() override;
 
  public:
   explicit EpubReaderChapterSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                              const std::shared_ptr<Epub>& epub, int currentTocIndex);
+                                              const std::shared_ptr<Epub>& epub, int currentTocIndex,
+                                              int bookPercent = -1, int chapterPage = 0, int chapterPages = 0);
   void onEnter() override;
 };

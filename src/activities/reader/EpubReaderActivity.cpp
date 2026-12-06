@@ -224,6 +224,7 @@ EpubReaderActivity::~EpubReaderActivity() {
   if (radioReleasedForBuild.load()) bleturner::afterPaint();
 
   if (footnoteDepth > 0 && epub) saveLinkStack();
+  if (recentProgressDirty) RECENT_BOOKS.saveToFile();
 
   section.reset();
   CLIPPINGS.unload();
@@ -1144,6 +1145,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
   switch (action) {
     case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {
       int tocIndex;
+      // Position for the chapter list's progress (read before the section is released below).
+      const ChapterPosition tocPosition = chapterPosition();
+      const int tocBookPercent = bookPercentFor(tocPosition);
       // Release the section while the chapter list is up (mirrors the
       // TEXT_SETTINGS path): picking a chapter resets it anyway, and its
       // tens-of-KB footprint is the difference between the chapter list
@@ -1162,7 +1166,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         section.reset();
       }
       startActivityForResult(
-          std::make_unique<EpubReaderChapterSelectionActivity>(renderer, mappedInput, epub, tocIndex),
+          std::make_unique<EpubReaderChapterSelectionActivity>(renderer, mappedInput, epub, tocIndex, tocBookPercent,
+                                                               tocPosition.displayPage(), tocPosition.totalPages),
           [this](const ActivityResult& result) {
             if (result.isCancelled) {
               openReaderMenu();
@@ -2038,7 +2043,16 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  return EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  const bool saved = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  if (saved && pageCount > 0) {
+    // Home shows the chapter/book percentages of each recent book; recent.json is written once, on exit.
+    const float chapterFraction = std::clamp(static_cast<float>(currentPage + 1) / pageCount, 0.0f, 1.0f);
+    const int chapterPercent = static_cast<int>(chapterFraction * 100.0f + 0.5f);
+    const int bookPercent = static_cast<int>(
+        std::clamp(epub->calculateProgress(spineIndex, chapterFraction), 0.0f, 1.0f) * 100.0f + 0.5f);
+    if (RECENT_BOOKS.setProgress(epub->getPath(), chapterPercent, bookPercent)) recentProgressDirty = true;
+  }
+  return saved;
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {

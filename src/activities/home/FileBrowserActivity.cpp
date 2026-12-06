@@ -7,7 +7,10 @@
 #include <Memory.h>
 #include <Utf8.h>
 
+#include <FreeInkUIIcon.h>
+
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 
 #include "ClippingStore.h"
@@ -19,6 +22,10 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/icons/catposeIcons.h"
+#include "components/icons/listIcons.h"
+#include "components/themes/catpose/CatPoseDraw.h"
+#include "components/themes/catpose/CatPoseListRows.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookmarkUtil.h"
@@ -91,6 +98,7 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
 void FileBrowserActivity::loadFiles() {
   files.clear();
   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
+  for (auto& entry : metaCache) entry.index = -1;
 
   auto root = Storage.open(basepath.c_str());
   if (!root || !root.isDirectory()) {
@@ -161,6 +169,204 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
   }
   item.icon = listIconFor(UITheme::getFileIcon(entry));
   item.actionValue = static_cast<int16_t>(index);
+  if (self->catPose()) {
+    // Badge / folder icon are painted by drawCatPoseRowExtras into the slot this blank reserves.
+    item.icon = fui::bitmapFromIcon(icon_cp_blank_24);
+    item.bold = entry.back() == '/';
+    self->formatMeta(index);
+    item.value = self->rowMetaBuf[0] ? self->rowMetaBuf : nullptr;
+  }
+}
+
+bool FileBrowserActivity::catPose() const {
+  return UITheme::getInstance().getMetrics().catPoseLayouts && mode == Mode::Books;
+}
+
+// Folder: entry count. File: size in bytes. Cached per row index for the current folder.
+uint32_t FileBrowserActivity::cachedMeta(const int index) {
+  for (const auto& entry : metaCache) {
+    if (entry.index == index) return entry.value;
+  }
+  const std::string& name = files[static_cast<size_t>(index)];
+  std::string path = basepath;
+  if (path.back() != '/') path += '/';
+  path += name;
+  uint32_t value = 0;
+  if (name.back() == '/') {
+    path.pop_back();
+    auto dir = Storage.open(path.c_str());
+    if (dir && dir.isDirectory()) {
+      for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) ++value;
+      dir.close();
+    }
+  } else {
+    auto file = Storage.open(path.c_str());
+    if (file) {
+      value = static_cast<uint32_t>(file.size());
+      file.close();
+    }
+  }
+  metaCache[metaCacheNext] = MetaCacheEntry{static_cast<int16_t>(index), value};
+  metaCacheNext = (metaCacheNext + 1) % META_CACHE_SIZE;
+  return value;
+}
+
+// Meta text for row `index` into rowMetaBuf: "Reading 12%" / "46%" / "Finished" for recent books, else the file
+// size or the folder's item count.
+void FileBrowserActivity::formatMeta(const int index) {
+  rowMetaBuf[0] = '\0';
+  if (index < 0 || index >= static_cast<int>(files.size())) return;
+  const std::string& name = files[static_cast<size_t>(index)];
+  if (name.back() == '/') {
+    snprintf(rowMetaBuf, sizeof(rowMetaBuf), tr(STR_FILE_ITEMS), static_cast<int>(cachedMeta(index)));
+    return;
+  }
+  const auto& books = RECENT_BOOKS.getBooks();
+  const size_t baseLen = basepath.size() == 1 ? 0 : basepath.size();
+  for (size_t b = 0; b < books.size(); ++b) {
+    const std::string& p = books[b].path;
+    if (books[b].bookPercent < 0 || p.size() != baseLen + 1 + name.size()) continue;
+    if (p.compare(0, baseLen, basepath, 0, baseLen) != 0 || p.compare(baseLen + 1, std::string::npos, name) != 0) continue;
+    const int pct = books[b].bookPercent;
+    if (pct >= 100) {
+      snprintf(rowMetaBuf, sizeof(rowMetaBuf), "%s", tr(STR_FILE_DONE));
+    } else if (b == 0) {
+      snprintf(rowMetaBuf, sizeof(rowMetaBuf), tr(STR_FILE_READING), pct);
+    } else {
+      snprintf(rowMetaBuf, sizeof(rowMetaBuf), "%d%%", pct);
+    }
+    return;
+  }
+  const uint32_t bytes = cachedMeta(index);
+  if (bytes >= 1024u * 1024u) {
+    snprintf(rowMetaBuf, sizeof(rowMetaBuf), "%u.%u MB", static_cast<unsigned>(bytes / (1024u * 1024u)),
+             static_cast<unsigned>((bytes % (1024u * 1024u)) * 10u / (1024u * 1024u)));
+  } else {
+    snprintf(rowMetaBuf, sizeof(rowMetaBuf), "%u KB", static_cast<unsigned>((bytes + 1023u) / 1024u));
+  }
+}
+
+int FileBrowserActivity::breadcrumbHeight() const {
+  return catPose() ? renderer.getLineHeight(SMALL_FONT_ID) + 4 + 14 : 0;  // chips + gap + 2px rule
+}
+
+// "SD > Books > Novels" chips under the title, the current folder filled black; leading folders give way to
+// "..." when the path is wider than the screen. A 2px rule closes the band.
+void FileBrowserActivity::drawBreadcrumb(const int y) const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int left = metrics.contentSidePadding + 4;
+  const int maxRight = renderer.getScreenWidth() - metrics.contentSidePadding;
+  const int lineH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int chipH = lineH + 4;
+  constexpr int kPad = 8;
+  constexpr int kSep = 18;  // chevron between chips
+  crumbCount_ = 0;
+
+  // Segments: the card, then each folder of basepath.
+  const char* segments[16];
+  std::string names[16];
+  int count = 0;
+  names[count] = tr(STR_SD_CARD);
+  segments[count] = names[count].c_str();
+  ++count;
+  size_t start = 1;
+  while (start < basepath.size() && count < 16) {
+    size_t slash = basepath.find('/', start);
+    if (slash == std::string::npos) slash = basepath.size();
+    if (slash > start) {
+      names[count] = basepath.substr(start, slash - start);
+      segments[count] = names[count].c_str();
+      ++count;
+    }
+    start = slash + 1;
+  }
+  // Drop leading segments (after the card) until the chips fit.
+  auto chipW = [&](const char* text) { return renderer.getTextWidth(SMALL_FONT_ID, text) + 2 * kPad; };
+  int first = 1;
+  auto totalW = [&]() {
+    int w = chipW(segments[0]) + (first > 1 ? kSep + renderer.getTextWidth(SMALL_FONT_ID, "...") : 0);
+    for (int i = first; i < count; ++i) w += kSep + chipW(segments[i]);
+    return w;
+  };
+  while (first < count - 1 && left + totalW() > maxRight) ++first;
+
+  int x = left;
+  auto chevron = [&](const int at) {
+    const int cy = y + chipH / 2;
+    renderer.drawLine(at + 6, cy - 4, at + 10, cy, 2, true);
+    renderer.drawLine(at + 10, cy, at + 6, cy + 4, 2, true);
+  };
+  for (int i = 0; i < count; ++i) {
+    if (i > 0 && i < first) continue;
+    if (i == first && first > 1) {
+      chevron(x);
+      x += kSep;
+      renderer.drawText(SMALL_FONT_ID, x, y + 2, "...", true);
+      x += renderer.getTextWidth(SMALL_FONT_ID, "...");
+    }
+    if (i > 0) {
+      chevron(x);
+      x += kSep;
+    }
+    const bool last = i == count - 1;
+    const int w = std::min(chipW(segments[i]), maxRight - x);
+    if (w <= 2 * kPad) break;
+    if (last) {
+      renderer.fillRoundedRect(x, y, w, chipH, 6, Color::Black);
+    } else {
+      renderer.drawRoundedRect(x, y, w, chipH, 2, 6, true);
+      if (crumbCount_ < kMaxCrumbs) {
+        // Finger-sized target: the chip plus the band around it.
+        crumbRects_[crumbCount_] = fui::Rect{static_cast<int16_t>(x - kSep / 2), static_cast<int16_t>(y - 6),
+                                             static_cast<int16_t>(w + kSep), static_cast<int16_t>(chipH + 12)};
+        crumbDepth_[crumbCount_] = static_cast<int16_t>(i);
+        ++crumbCount_;
+      }
+    }
+    const auto text = renderer.truncatedText(SMALL_FONT_ID, segments[i], w - 2 * kPad,
+                                             last ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    renderer.drawText(SMALL_FONT_ID, x + kPad, y + 2, text.c_str(), !last,
+                      last ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    x += w;
+  }
+  catpose::drawRule(renderer, 0, y + chipH + 10, renderer.getScreenWidth(), 2);
+}
+
+// Icon slot: a folder outline, or the file type ("EPUB", "TXT", "XTC") in a small frame.
+void FileBrowserActivity::drawCatPoseRowExtras(UiScreen& screen, const fui::ListProps& props, const fui::Rect& rect) {
+  catpose::forEachDrawnRow(screen.target(), props, rect,
+                           [&](const int index, const fui::ListItem&, const fui::Rect& row, const fui::ListRowLayout&) {
+    if (index < 0 || index >= static_cast<int>(files.size())) return;
+    const std::string& name = files[static_cast<size_t>(index)];
+    const bool selected = props.selectedIndex == index;
+    const int sidePad = props.sidePadding < 0 ? 8 : props.sidePadding;
+    const int slotX = row.x + sidePad;
+    const int slotW = props.iconSize > 0 ? props.iconSize : 24;
+    const int midY = row.y + row.height / 2;
+    if (name.back() == '/') {
+      screen.target().bitmap(fui::Rect{static_cast<int16_t>(slotX + (slotW - 24) / 2), static_cast<int16_t>(midY - 12),
+                                       24, 24},
+                             fui::bitmapFromIcon(icon_folder_24), fui::BitmapMode::Center,
+                             fui::Paint::solid(selected ? fui::Color::White : fui::Color::Black));
+      return;
+    }
+    char badge[8] = {};
+    const size_t dot = name.rfind('.');
+    if (dot != std::string::npos) {
+      size_t n = 0;
+      for (size_t i = dot + 1; i < name.size() && n < sizeof(badge) - 1; ++i) {
+        const char c = name[i];
+        badge[n++] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+      }
+    }
+    if (!badge[0]) return;
+    const int textW = renderer.getTextWidth(SMALL_FONT_ID, badge, EpdFontFamily::BOLD);
+    const int lineH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int boxH = lineH;
+    renderer.drawRoundedRect(slotX, midY - boxH / 2, slotW, boxH, 2, 4, !selected);
+    renderer.drawText(SMALL_FONT_ID, slotX + std::max(2, (slotW - textW) / 2), midY - lineH / 2, badge, !selected,
+                      EpdFontFamily::BOLD);
+  });
 }
 
 // Batch-prewarm the CJK fallback glyphs for a bounded window of display names
@@ -199,8 +405,44 @@ void FileBrowserActivity::prewarmRowGlyphs(const int start) {
       &prewarmCtx, static_cast<uint32_t>(count) + 1);
 }
 
+void FileBrowserActivity::crumbActionTrampoline(const fui::ActionEvent& event, void* user) {
+  auto* self = static_cast<FileBrowserActivity*>(user);
+  self->app.clearTapFlash();
+  self->goToFolderDepth(event.value);
+}
+
+// Jump up to the folder `depth` levels below the card root (0 = root), selecting the folder we came out of.
+void FileBrowserActivity::goToFolderDepth(const int depth) {
+  if (depth < 0) return;
+  {
+    // buildScreen() runs on the render task and reads basepath plus `files`; mutate only under the render lock.
+    RenderLock lock(*this);
+    size_t end = 0;
+    int level = 0;
+    while (level < depth) {
+      const size_t slash = basepath.find('/', end + 1);
+      end = slash == std::string::npos ? basepath.size() : slash;
+      if (end >= basepath.size()) break;
+      ++level;
+    }
+    if (level < depth || end >= basepath.size()) return;  // already there or deeper than the path
+    // Child we leave, so the list keeps it selected.
+    const size_t childEnd = basepath.find('/', end + 1);
+    const std::string child = basepath.substr(end + 1, (childEnd == std::string::npos ? basepath.size() : childEnd) -
+                                                           end - 1) +
+                              "/";
+    basepath = end == 0 ? "/" : basepath.substr(0, end);
+    loadFiles();
+    nav.selected = static_cast<int>(findEntry(child));
+    nav.top = 0;
+    nav.follow(listCount());
+  }
+  requestUpdate();
+}
+
 void FileBrowserActivity::onEnter() {
   UiListActivity::onEnter();
+  app.on(ACTION_CRUMB, &FileBrowserActivity::crumbActionTrampoline, this);
 
   fileNameBuffer = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
   if (!fileNameBuffer) {
@@ -605,11 +847,20 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // Content below the GUI.drawHeader band, above the button hints.
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  if (catPose()) {
+    // Breadcrumb under the header, the hold hint + position line above the hints (drawFooter).
+    screen.spacer(static_cast<int16_t>(breadcrumbHeight() + 4));
+    screen.takeBottom(static_cast<int16_t>(renderer.getLineHeight(SMALL_FONT_ID) + 12));
+    for (int k = 0; k < crumbCount_; ++k) {
+      screen.frame().hit(crumbRects_[k], ACTION_CRUMB, crumbDepth_[k], fui::InputTouch);
+    }
+  } else {
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  }
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
-  {
+  if (!catPose()) {
     const int pathLineHeight = renderer.getLineHeight(SMALL_FONT_ID);
     const fui::Rect band = screen.takeBottom(static_cast<int16_t>(pathLineHeight + metrics.verticalSpacing));
     screen.target().fill(fui::Rect{band.x, band.y, band.width, 3}, fui::Paint::solid(fui::Color::Black));
@@ -658,6 +909,13 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // The trailing value here is just the short extension: skip the balanced
   // 60%-band wrap cap and let both name lines run the full width before it.
   props.balanceWrappedLabelWithValue = false;
+  if (catPose()) {
+    // Design: 16px names in 48px rows, a 44px badge slot, size/progress in the value slot.
+    props.labelText = screen.theme().bodyText;
+    props.labelText.maxLines = 1;
+    props.iconSize = 44;
+    props.textGap = 12;
+  }
   syncListViewport(screen, props);
   // Prewarm the window at the final viewport (syncListViewport just applied
   // follow/clamping to nav.top) before the list resolves rows through the
@@ -666,7 +924,9 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   if (mode == Mode::Books) configureSwipeDelete(screen, props);
 #endif
+  const fui::Rect listRect = screen.body();
   screen.list(props);
+  if (catPose()) drawCatPoseRowExtras(screen, props, listRect);
 }
 
 void FileBrowserActivity::drawChrome() {
@@ -679,10 +939,36 @@ void FileBrowserActivity::drawChrome() {
           : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the app.
+  if (catPose()) {
+    // Design: a fixed title, the folder path as breadcrumb chips beneath it.
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_BROWSE_FILES));
+    drawBreadcrumb(metrics.topPadding + metrics.headerHeight + 2);
+    return;
+  }
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
 }
 
 void FileBrowserActivity::drawFooter() {
+  if (catPose()) {
+    // Hold hint left, position right, a hairline over them.
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    const int lineH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int top = renderer.getScreenHeight() - metrics.buttonHintsHeight - lineH - 12;
+    const int x = metrics.contentSidePadding + 4;
+    const int right = renderer.getScreenWidth() - metrics.contentSidePadding - 4;
+    catpose::drawHairline(renderer, 0, top, renderer.getScreenWidth());
+    if (!files.empty()) {
+      renderer.drawText(SMALL_FONT_ID, x, top + 6, tr(STR_HOLD_OPEN_FOR_ACTIONS), true);
+      char pos[24];
+      snprintf(pos, sizeof(pos), "%d/%d", static_cast<int>(nav.selected) + 1, static_cast<int>(files.size()));
+      renderer.drawText(SMALL_FONT_ID, right - renderer.getTextWidth(SMALL_FONT_ID, pos), top + 6, pos, true);
+    }
+    const char* backLabel = basepath == "/" ? tr(STR_HOME) : tr(STR_FOLDER_UP);
+    const auto labels = mappedInput.mapLabels(backLabel, files.empty() ? "" : tr(STR_OPEN),
+                                              files.empty() ? "" : tr(STR_DIR_UP), files.empty() ? "" : tr(STR_DIR_DOWN));
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    return;
+  }
   const char* backLabel = (basepath == "/") ? (mode == Mode::PickFirmware ? tr(STR_BACK) : tr(STR_HOME)) : tr(STR_BACK);
   // In PickFirmware mode, Confirm on a .bin returns the path to the caller (not "open"); show
   // STR_SELECT instead. Directories in the same picker still descend, so keep STR_OPEN there.

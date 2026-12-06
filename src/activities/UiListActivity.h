@@ -75,6 +75,9 @@ class UiListActivity : public Activity, protected UiAppHost {
   virtual void drawChrome();
   // Button hints, drawn after the app renders. Default: Back/Select/Up/Down.
   virtual void drawFooter();
+  // Wipes the frame before each build pass. A screen drawn over the previous one (a bottom sheet) clears only
+  // its own area.
+  virtual void clearFrame() { renderer.clearScreen(); }
 
   // --- helpers ---------------------------------------------------------------
   // Measure visibleRows for the screen band, apply follow-on-build, clamp the

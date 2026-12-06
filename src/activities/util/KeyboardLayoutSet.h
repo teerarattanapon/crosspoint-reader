@@ -7,6 +7,10 @@
 
 namespace keyboard_layouts {
 
+// Thai is laid out by the firmware (KeyboardEntryActivity), not the SDK: this id sits past every SDK
+// KeyboardLayoutId and must never be passed to an SDK layout function.
+inline constexpr freeink::ui::KeyboardLayoutId THAI_LAYOUT = static_cast<freeink::ui::KeyboardLayoutId>(0xF0);
+
 struct LayoutInfo {
   freeink::ui::KeyboardLayoutId id;
   Language language;
@@ -25,6 +29,7 @@ inline constexpr LayoutInfo ALL[] = {
     {freeink::ui::KeyboardLayoutId::CyrillicKk, Language::KK},
     {freeink::ui::KeyboardLayoutId::HebrewIl, Language::HE},
     {freeink::ui::KeyboardLayoutId::ArabicAr, Language::AR},
+    {THAI_LAYOUT, Language::TH},  // fork: Kedmanee, app-defined
 };
 inline constexpr uint8_t COUNT = sizeof(ALL) / sizeof(ALL[0]);
 static_assert(COUNT <= 16, "keyboard layout mask is uint16_t");

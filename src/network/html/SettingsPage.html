@@ -19,27 +19,67 @@
       gap: 8px;
       margin-top: 8px;
     }
+    /* CatPose web settings (design board WebSettings): black header, category sidebar, outlined cards. */
+    body.settings-page .brand { background: #111; border-bottom: 0; }
+    body.settings-page .brand a, body.settings-page .brand-link { color: #fff; }
+    body.settings-page .brand .nav-links a { color: #fff; padding: 6px 12px; border-radius: 8px; text-decoration: none; }
+    body.settings-page .brand .nav-links a[href="/settings"] { background: #fff; color: #111; font-weight: 700; }
+    .settings-layout { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+    .settings-side { flex: 1 1 200px; max-width: 260px; display: flex; flex-direction: column; gap: 4px;
+      position: sticky; top: 12px; }
+    .settings-side h1 { margin: 0 0 10px; font-size: 26px; }
+    .settings-side a { padding: 10px 14px; border-radius: 10px; text-decoration: none; color: #111; }
+    .settings-side a.active { background: #111; color: #fff; font-weight: 700; }
+    .settings-side p { margin: 14px 0 0; font-size: 13px; color: #444; line-height: 1.6; }
+    .settings-main { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+    body.settings-page .card { background: #fff; border: 1.5px solid #111; border-radius: 14px; padding: 20px 22px;
+      margin: 0; }
+    body.settings-page .card h2 { margin: 0 0 14px; font-size: 20px; }
+    body.settings-page .card-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px 28px; }
+    body.settings-page .setting-row { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      border: 0; padding: 0; margin: 0; }
+    body.settings-page select, body.settings-page input[type=number], body.settings-page input[type=text],
+    body.settings-page input[type=password] { height: 40px; border: 1.5px solid #111; border-radius: 8px;
+      padding: 0 10px; font-size: 15px; background: #fff; min-width: 160px; }
+    .settings-preview { margin-top: 16px; padding: 14px 16px; border: 1.5px dashed #888; border-radius: 10px;
+      font-size: 18px; line-height: 1.7; }
+    .settings-preview small { display: block; font-size: 12px; color: #444; }
+    .settings-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; margin: 0; }
+    .settings-actions button { height: 46px; padding: 0 22px; border-radius: 10px; font-size: 15px; cursor: pointer; }
+    .settings-actions .revert-btn { border: 1.5px solid #111; background: #fff; color: #111; }
+    body.settings-page .save-btn { border: 0; background: #111; color: #fff; font-weight: 700; padding: 0 28px; }
+    body.settings-page .save-btn:disabled { opacity: .45; }
   </style>
   <link rel="stylesheet" href="/assets/web.css" />
   <link rel="icon" type="image/svg+xml" href="/assets/crosspoint-icon.svg" />
 </head>
-<body class="web-ui">
+<body class="web-ui settings-page">
   <!--#include file="shared/Header.html.inc" -->
 <main class="page-content">
 
 
-  <div id="settings-container">
-    <div class="loader-container">
-      <span class="loader"></span>
+  <div class="settings-layout">
+    <aside class="settings-side" id="settings-side">
+      <h1>Settings</h1>
+      <p>Saved values go to the device right away. The lock-screen PIN can only be changed on the device.</p>
+    </aside>
+    <div class="settings-main">
+      <div id="settings-container">
+        <div class="loader-container">
+          <span class="loader"></span>
+        </div>
+      </div>
+
+      <div class="save-container settings-actions" id="save-container" style="display:none;">
+        <button class="revert-btn" type="button" onclick="loadSettings()">Revert</button>
+        <button class="save-btn" id="saveBtn" onclick="saveSettings()">Save to device</button>
+      </div>
+
+      <div id="wifi-container"></div>
+      <div id="opds-container"></div>
     </div>
   </div>
-
-  <div class="save-container" id="save-container" style="display:none;">
-    <button class="save-btn" id="saveBtn" onclick="saveSettings()">Save Settings</button>
-  </div>
-
-  <div id="wifi-container"></div>
-  <div id="opds-container"></div>
 
   </main>
 <!--#include file="shared/Footer.html.inc" -->
@@ -262,8 +302,17 @@
       const container = document.getElementById('settings-container');
       let html = '';
 
+      let side = '<h1>Settings</h1>';
+      let catIndex = 0;
       for (const category in groups) {
-        html += '<div class="card"><h2>' + escapeHtml(category) + '</h2>';
+        const anchor = 'cat-' + catIndex++;
+        side += '<a href="#' + anchor + '"' + (catIndex === 1 ? ' class="active"' : '') + '>' + escapeHtml(category) + '</a>';
+        html += '<section class="card" id="' + anchor + '"><h2>' + escapeHtml(category) + '</h2>';
+        const keys = groups[category].map(function(s) { return s.key; });
+        if (keys.indexOf('statusBarChapterPageCount') >= 0) {
+          html += '<p class="settings-status-sample">On screen: <strong>3/12&nbsp;&nbsp;25%&nbsp;&nbsp;Book 1%</strong></p>';
+        }
+        html += '<div class="card-rows">';
         groups[category].forEach(function(s) {
           html += '<div class="setting-row" id="row-setting-' + s.key + '">' +
             '<label class="setting-name" for="setting-' + s.key + '">' + escapeHtml(s.name) + '</label>' +
@@ -271,9 +320,22 @@
             '</div>';
         });
         html += '</div>';
+        if (keys.indexOf('fontSize') >= 0) {
+          html += '<div class="settings-preview"><small>Preview</small>' +
+            '\u0e40\u0e1b\u0e47\u0e19\u0e21\u0e19\u0e38\u0e29\u0e22\u0e4c\u0e2a\u0e38\u0e14\u0e1b\u0e23\u0e30\u0e40\u0e2a\u0e23\u0e34\u0e10\u0e40\u0e25\u0e34\u0e28\u0e04\u0e38\u0e13\u0e04\u0e48\u0e32 The quick brown fox</div>';
+        }
+        html += '</section>';
       }
 
       container.innerHTML = html;
+      const sideEl = document.getElementById('settings-side');
+      sideEl.innerHTML = side + sideEl.querySelector('p').outerHTML;
+      sideEl.querySelectorAll('a').forEach(function(a) {
+        a.addEventListener('click', function() {
+          sideEl.querySelectorAll('a').forEach(function(o) { o.classList.remove('active'); });
+          a.classList.add('active');
+        });
+      });
       updateSettingsVisibility();
       document.getElementById('save-container').style.display = '';
       document.getElementById('saveBtn').disabled = true;

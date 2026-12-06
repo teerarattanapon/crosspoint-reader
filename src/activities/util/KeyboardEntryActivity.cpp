@@ -129,6 +129,69 @@ const fui::KeyboardLayout URL_LAYOUT{URL_ROWS, 5};
 const fui::KeyboardLayout URL_SHIFT_LAYOUT{URL_SHIFT_ROWS, 5};
 const fui::KeyboardLayout URL_SNIPPET_LAYOUT{URL_SNIP_ROWS, 4};
 
+// ---------------------------------------------------------------------------
+// Thai (Kedmanee, the standard TIS 820-2538 arrangement). The SDK has no Thai
+// table, so like the URL layers it is app-defined over the public structs and
+// selected by keyboard_layouts::THAI_LAYOUT, an id the SDK never sees. Four
+// letter rows replace the digit row (Latin digits live on ?123, Thai digits on
+// the shift layer); shift picks the second Kedmanee layer and auto-releases.
+// Key ids are the code points. Combining vowels/tone marks are labelled bare:
+// the UI fonts carry U+0E01..U+0E5B but no dotted circle.
+// ---------------------------------------------------------------------------
+
+constexpr uint8_t TH_KEY_WIDTH = 2;
+
+#define TK(text, value) \
+  fui::KeyboardKey { text, text, fui::KeyKind::Normal, fui::StateNormal, value, TH_KEY_WIDTH, true, nullptr }
+#define TKS(label, kind, value, units) \
+  fui::KeyboardKey { label, nullptr, kind, fui::StateNormal, value, units *TH_KEY_WIDTH, true, nullptr }
+
+const fui::KeyboardKey TH_ROW1[] = {TK("ๅ", 0xE45), TK("/", 0x2F), TK("-", 0x2D), TK("ภ", 0xE20), TK("ถ", 0xE16),
+                                    TK("ุ", 0xE38), TK("ึ", 0xE36), TK("ค", 0xE04), TK("ต", 0xE15), TK("จ", 0xE08),
+                                    TK("ข", 0xE02), TK("ช", 0xE0A)};
+const fui::KeyboardKey TH_ROW2[] = {TK("ๆ", 0xE46), TK("ไ", 0xE44), TK("ำ", 0xE33), TK("พ", 0xE1E), TK("ะ", 0xE30),
+                                    TK("ั", 0xE31), TK("ี", 0xE35), TK("ร", 0xE23), TK("น", 0xE19), TK("ย", 0xE22),
+                                    TK("บ", 0xE1A), TK("ล", 0xE25)};
+const fui::KeyboardKey TH_ROW3[] = {TK("ฟ", 0xE1F), TK("ห", 0xE2B), TK("ก", 0xE01), TK("ด", 0xE14), TK("เ", 0xE40),
+                                    TK("้", 0xE49), TK("่", 0xE48), TK("า", 0xE32), TK("ส", 0xE2A), TK("ว", 0xE27),
+                                    TK("ง", 0xE07)};
+const fui::KeyboardKey TH_ROW4[] = {TKS(nullptr, fui::KeyKind::Shift, fui::QWERTY_KEY_SHIFT, 1), TK("ผ", 0xE1C),
+                                    TK("ป", 0xE1B), TK("แ", 0xE41), TK("อ", 0xE2D), TK("ิ", 0xE34), TK("ื", 0xE37),
+                                    TK("ท", 0xE17), TK("ม", 0xE21), TK("ใ", 0xE43), TK("ฝ", 0xE1D),
+                                    TKS("Del", fui::KeyKind::Delete, fui::QWERTY_KEY_BACKSPACE, 1)};
+const fui::KeyboardKey TH_SHIFT_ROW1[] = {TK("+", 0x2B), TK("๑", 0xE51), TK("๒", 0xE52), TK("๓", 0xE53),
+                                          TK("๔", 0xE54), TK("ู", 0xE39), TK("฿", 0xE3F), TK("๕", 0xE55),
+                                          TK("๖", 0xE56), TK("๗", 0xE57), TK("๘", 0xE58), TK("๙", 0xE59)};
+const fui::KeyboardKey TH_SHIFT_ROW2[] = {TK("๐", 0xE50), TK("\"", 0x22), TK("ฎ", 0xE0E), TK("ฑ", 0xE11),
+                                          TK("ธ", 0xE18), TK("ํ", 0xE4D), TK("๊", 0xE4A), TK("ณ", 0xE13),
+                                          TK("ฯ", 0xE2F), TK("ญ", 0xE0D), TK("ฐ", 0xE10), TK(",", 0x2C)};
+const fui::KeyboardKey TH_SHIFT_ROW3[] = {TK("ฤ", 0xE24), TK("ฆ", 0xE06), TK("ฏ", 0xE0F), TK("โ", 0xE42),
+                                          TK("ฌ", 0xE0C), TK("็", 0xE47), TK("๋", 0xE4B), TK("ษ", 0xE29),
+                                          TK("ศ", 0xE28), TK("ซ", 0xE0B), TK(".", 0x2E)};
+const fui::KeyboardKey TH_SHIFT_ROW4[] = {TKS(nullptr, fui::KeyKind::Shift, fui::QWERTY_KEY_SHIFT, 1), TK("(", 0x28),
+                                          TK(")", 0x29), TK("ฉ", 0xE09), TK("ฮ", 0xE2E), TK("ฺ", 0xE3A),
+                                          TK("์", 0xE4C), TK("?", 0x3F), TK("ฒ", 0xE12), TK("ฬ", 0xE2C),
+                                          TK("ฦ", 0xE26),
+                                          TKS("Del", fui::KeyKind::Delete, fui::QWERTY_KEY_BACKSPACE, 1)};
+const fui::KeyboardKey TH_BOTTOM[] = {TKS("?123", fui::KeyKind::Mode, fui::QWERTY_KEY_MODE, 2),
+                                      TKS(nullptr, fui::KeyKind::Lang, fui::QWERTY_KEY_LANG, 1),
+                                      TKS("Space", fui::KeyKind::Space, fui::QWERTY_KEY_SPACE, 6),
+                                      TKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 2)};
+
+#undef TK
+#undef TKS
+
+// Row 3 has eleven keys against twelve: a one-unit inset centres it.
+const fui::KeyboardRow TH_ROWS[] = {
+    {TH_ROW1, 12, 0}, {TH_ROW2, 12, 0}, {TH_ROW3, 11, 1}, {TH_ROW4, 12, 0}, {TH_BOTTOM, 4, 0}};
+const fui::KeyboardRow TH_SHIFT_ROWS[] = {{TH_SHIFT_ROW1, 12, 0},
+                                          {TH_SHIFT_ROW2, 12, 0},
+                                          {TH_SHIFT_ROW3, 11, 1},
+                                          {TH_SHIFT_ROW4, 12, 0},
+                                          {TH_BOTTOM, 4, 0}};
+const fui::KeyboardLayout TH_LAYOUT{TH_ROWS, 5};
+const fui::KeyboardLayout TH_SHIFT_LAYOUT{TH_SHIFT_ROWS, 5};
+
 }  // namespace
 
 void KeyboardEntryActivity::onEnter() {
@@ -165,6 +228,11 @@ void KeyboardEntryActivity::onEnter() {
 void KeyboardEntryActivity::onExit() { Activity::onExit(); }
 
 const fui::KeyboardLayout& KeyboardEntryActivity::currentLayout() const {
+  // Thai is app-defined (keyboard_layouts::THAI_LAYOUT is not an SDK id): its symbol layer borrows the English one.
+  if (layoutId == keyboard_layouts::THAI_LAYOUT) {
+    if (symbols) return fui::builtinKeyboardLayout(fui::KeyboardLayoutId::QwertyEn, shifted, true);
+    return shifted ? TH_SHIFT_LAYOUT : TH_LAYOUT;
+  }
   if (symbols) return fui::builtinKeyboardLayout(layoutId, shifted, true);
   if (inputType == InputType::Url) {
     if (urlPanel) return URL_SNIPPET_LAYOUT;
@@ -261,6 +329,33 @@ void KeyboardEntryActivity::insertUtf8(const char* out) {
   if (cursorPos > text.length()) cursorPos = text.length();
   text.insert(cursorPos, out, n);
   cursorPos += n;
+}
+
+namespace {
+// Thai combining marks (mai han-akat, sara i..sara u, phinthu, mai taikhu..yamakkan): they draw on the letter before.
+bool isThaiCombining(const std::string& s, const size_t pos) {
+  // U+0E31 / U+0E34..U+0E3A / U+0E47..U+0E4E are E0 B8 B1 / E0 B8 B4..BA / E0 B9 87..8E in UTF-8.
+  if (pos + 2 >= s.length()) return false;
+  const auto b0 = static_cast<uint8_t>(s[pos]);
+  const auto b1 = static_cast<uint8_t>(s[pos + 1]);
+  const auto b2 = static_cast<uint8_t>(s[pos + 2]);
+  if (b0 != 0xE0) return false;
+  if (b1 == 0xB8) return b2 == 0xB1 || (b2 >= 0xB4 && b2 <= 0xBA);
+  if (b1 == 0xB9) return b2 >= 0x87 && b2 <= 0x8E;
+  return false;
+}
+}  // namespace
+
+size_t KeyboardEntryActivity::clusterNext(const std::string& s, size_t pos) {
+  pos = utf8Next(s, pos);
+  while (pos < s.length() && isThaiCombining(s, pos)) pos = utf8Next(s, pos);
+  return pos;
+}
+
+size_t KeyboardEntryActivity::clusterPrev(const std::string& s, size_t pos) {
+  pos = utf8Prev(s, pos);
+  while (pos > 0 && isThaiCombining(s, pos)) pos = utf8Prev(s, pos);
+  return pos;
 }
 
 bool KeyboardEntryActivity::backspaceUtf8() {
@@ -373,7 +468,7 @@ std::string KeyboardEntryActivity::displayTextForCurrentState() const {
 
   // Keep byte offsets aligned with text, but never reveal a lone UTF-8 byte.
   const size_t revealEnd = cursorMode ? 0 : std::min(cursorPos, text.length());
-  const size_t revealStart = utf8Prev(text, revealEnd);
+  const size_t revealStart = clusterPrev(text, revealEnd);
   for (size_t i = 0; i < displayText.length(); i++) {
     if (i < revealStart || i >= revealEnd) {
       displayText[i] = '*';
@@ -420,11 +515,15 @@ int KeyboardEntryActivity::lineBreakEnd(std::string& s, const int start, const i
 
   // The byte-index search can stop inside a character; snap back to a boundary,
   // keeping one whole character so the wrap loop always advances.
-  const int firstCharEnd = static_cast<int>(utf8Next(s, static_cast<size_t>(start)));
+  const int firstCharEnd = static_cast<int>(clusterNext(s, static_cast<size_t>(start)));
   while (best > start && (static_cast<uint8_t>(s[best]) & 0xC0) == 0x80) best--;
   // Widths measured mid-character are unreliable, so the search can overshoot.
   while (best > firstCharEnd && measureRange(s, start, best) > maxWidth) {
-    best = static_cast<int>(utf8Prev(s, static_cast<size_t>(best)));
+    best = static_cast<int>(clusterPrev(s, static_cast<size_t>(best)));
+  }
+  // Never end a line between a Thai letter and its marks.
+  while (best > firstCharEnd && best < static_cast<int>(s.length()) && isThaiCombining(s, static_cast<size_t>(best))) {
+    best = static_cast<int>(clusterPrev(s, static_cast<size_t>(best)));
   }
   return best < firstCharEnd ? firstCharEnd : best;
 }
@@ -490,7 +589,7 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
 
       int previousWidth = 0;
       for (int i = lineStartIdx; i < lineEndIdx;) {
-        const int next = static_cast<int>(utf8Next(displayText, static_cast<size_t>(i)));
+        const int next = static_cast<int>(clusterNext(displayText, static_cast<size_t>(i)));
         const int nextWidth = measureRange(displayText, lineStartIdx, next);
         const int halfAdvance = (nextWidth - previousWidth) / 2;
         const int midpoint =
@@ -647,7 +746,7 @@ void KeyboardEntryActivity::loop() {
         togglePos = false;
         requestUpdate();
       } else if (cursorPos > 0) {
-        cursorPos = utf8Prev(text, cursorPos);
+        cursorPos = clusterPrev(text, cursorPos);
         requestUpdate();
       }
     }
@@ -683,7 +782,7 @@ void KeyboardEntryActivity::loop() {
       rightLongHandled = false;
     }
     if (cursorMode && !togglePos && cursorPos < text.length()) {
-      cursorPos = utf8Next(text, cursorPos);
+      cursorPos = clusterNext(text, cursorPos);
       requestUpdate();
     }
     if (cursorMode) return;
@@ -774,11 +873,14 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   // The cursor spans a whole code point: a lone byte of it renders as a replacement glyph.
   // Masking is per byte, so displayText keeps text's length and the same span applies to both.
-  const size_t cursorCharBytes = (cursorPos < text.length()) ? utf8Next(text, cursorPos) - cursorPos : 0;
-  char cursorChar[8] = {};         // the character under the cursor
-  char displayCursorChar[8] = {};  // same span of displayText, masked for passwords
+  const size_t cursorCharBytes = (cursorPos < text.length()) ? clusterNext(text, cursorPos) - cursorPos : 0;
+  // A Thai cluster is a letter plus up to three marks (12 bytes); a longer run of stray marks is cut on a code point
+  // boundary below.
+  char cursorChar[16] = {};         // the character (cluster) under the cursor
+  char displayCursorChar[16] = {};  // same span of displayText, masked for passwords
   if (cursorCharBytes > 0) {
-    const size_t n = std::min(cursorCharBytes, sizeof(cursorChar) - 1);
+    size_t n = std::min(cursorCharBytes, sizeof(cursorChar) - 1);
+    while (n > 0 && n < cursorCharBytes && (static_cast<uint8_t>(text[cursorPos + n]) & 0xC0) == 0x80) n--;
     memcpy(cursorChar, text.data() + cursorPos, n);
     memcpy(displayCursorChar, displayText.data() + cursorPos, n);
   }

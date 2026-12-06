@@ -67,6 +67,9 @@ class HalGPIO {
   // placement and the flipped large-step direction in selection activities.
   // Keyed off the active BoardConfig profile, not the X3/X4 runtime detection.
   bool hasEdgeSideButtons() const;
+  // True on touch boards with no physical Left/Right (or Back) buttons, only Up/Down/OK (Seeed Sticky). Screens
+  // whose layout moves sideways on Left/Right let Up/Down walk everything instead; the sideways moves stay on touch.
+  bool hasOnlyUpDownConfirm() const;
 
   // Start button GPIO and setup SPI for screen and SD card
   void begin();

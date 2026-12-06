@@ -831,19 +831,33 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   int leftClusterWidth = 0;
   int rightClusterWidth = 0;
 
-  if (sb.showBookProgressPercent || sb.showChapterPageCount) {
-    // Right aligned text for progress counter
-    char progressStr[32];
+  if (sb.showBookProgressPercent || sb.showChapterProgressPercent || sb.showChapterPageCount) {
+    // Right aligned text for progress counter: "3/12  25%  Book 1%". The book
+    // percentage is labelled only when the chapter percentage is shown too.
+    char progressStr[64];
+    progressStr[0] = '\0';
+    int len = 0;
+    auto append = [&](const char* fmt, auto... args) {
+      if (len >= static_cast<int>(sizeof(progressStr))) return;
+      const int n = snprintf(progressStr + len, sizeof(progressStr) - len, fmt, args...);
+      if (n > 0) len += n;
+    };
 
     // Draw the estimate marker separately so it can use the next UI font size.
     const bool showEstimate = pageCountEstimated && sb.showChapterPageCount;
 
-    if (sb.showBookProgressPercent && sb.showChapterPageCount) {
-      snprintf(progressStr, sizeof(progressStr), "%d/%d  %.0f%%", currentPage, pageCount, bookProgress);
-    } else if (sb.showBookProgressPercent) {
-      snprintf(progressStr, sizeof(progressStr), "%.0f%%", bookProgress);
-    } else {
-      snprintf(progressStr, sizeof(progressStr), "%d/%d", currentPage, pageCount);
+    if (sb.showChapterPageCount) append("%d/%d", currentPage, pageCount);
+    if (sb.showChapterProgressPercent) {
+      const int chapterPercent =
+          pageCount > 0 ? std::clamp(static_cast<int>((currentPage * 100LL) / pageCount), 0, 100) : 0;
+      append(len ? "  %d%%" : "%d%%", chapterPercent);
+    }
+    if (sb.showBookProgressPercent) {
+      if (sb.showChapterProgressPercent) {
+        append(len ? "  %s %.0f%%" : "%s %.0f%%", tr(STR_BOOK_SHORT), bookProgress);
+      } else {
+        append(len ? "  %.0f%%" : "%.0f%%", bookProgress);
+      }
     }
 
     int progressTextWidth = renderer.getTextWidth(SMALL_FONT_ID, progressStr);

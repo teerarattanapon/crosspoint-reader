@@ -247,7 +247,7 @@ void UiListActivity::drawFooter() {
 }
 
 void UiListActivity::render(RenderLock&&) {
-  renderer.clearScreen();
+  clearFrame();
   drawChrome();
   renderUi();
   // Wrapped labels grow rows, so fewer rows can fit than the fixed-height
@@ -256,7 +256,7 @@ void UiListActivity::render(RenderLock&&) {
   // the nav advanced the viewport and asked for another build. Bounded: top
   // strictly advances toward the selection each pass.
   for (int pass = 0; activeNav().consumeRebuildNeeded() && pass < 8; ++pass) {
-    renderer.clearScreen();
+    clearFrame();
     drawChrome();
     renderUi();
   }

@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalGPIO.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
@@ -38,6 +39,7 @@
 #include "activities/util/IntervalSelectionActivity.h"
 #include "activities/util/PinEntryActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/catpose/CatPoseDraw.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -159,6 +161,8 @@ SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& ma
 
 void SettingsActivity::onEnter() {
   UiListActivity::onEnter();
+  app.on(ACTION_TAB, &SettingsActivity::tabActionTrampoline, this);
+  tabFocused = false;
 
   preserveQuickResumeTimeoutOn =
       SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;
@@ -185,7 +189,157 @@ void SettingsActivity::rebuildRowItems() {
 }
 
 const char* SettingsActivity::headerTitle() const {
+  if (catPose()) return tr(STR_SETTINGS_TITLE);  // the tabs name the section
   return I18N.get(SETTINGS_SECTION_TITLES[static_cast<size_t>(section)]);
+}
+
+bool SettingsActivity::catPose() const { return UITheme::getInstance().getMetrics().catPoseLayouts; }
+
+int SettingsActivity::tabBandHeight() const {
+  return catPose() ? renderer.getLineHeight(SMALL_FONT_ID) + 16 + 12 : 0;  // cell + gap below
+}
+
+int SettingsActivity::previewHeight() const {
+  if (!catPose() || section != SettingsSection::Reader) return 0;
+  return 10 + renderer.getLineHeight(SMALL_FONT_ID) + renderer.getLineHeight(SETTINGS.getReaderFontId()) + 14 + 10;
+}
+
+int SettingsActivity::shownTabCount() const { return std::min(kTabsShown, static_cast<int>(SETTINGS_SECTION_COUNT)); }
+
+// The strip shows the current section with one neighbour before it, so tapping an edge cell reveals the next ones.
+int SettingsActivity::firstShownTab() const {
+  return std::clamp(static_cast<int>(section) - 1, 0, static_cast<int>(SETTINGS_SECTION_COUNT) - shownTabCount());
+}
+
+fui::Rect SettingsActivity::tabCellRect(const int c) const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int x = 16;
+  const int w = renderer.getScreenWidth() - 32;
+  const int y = metrics.topPadding + metrics.headerHeight + 2;
+  const int h = renderer.getLineHeight(SMALL_FONT_ID) + 16;
+  if (c < 0) return fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(w),
+                              static_cast<int16_t>(h)};
+  const int shown = shownTabCount();
+  const int cellW = w / shown;
+  const int cx = x + c * cellW;
+  const int cw = c == shown - 1 ? w - c * cellW : cellW;
+  return fui::Rect{static_cast<int16_t>(cx), static_cast<int16_t>(y), static_cast<int16_t>(cw),
+                   static_cast<int16_t>(h)};
+}
+
+// Next/previous category, wrapping; the rows rebuild in place and the selection starts at the top.
+void SettingsActivity::switchSection(const int direction) {
+  const int count = static_cast<int>(SETTINGS_SECTION_COUNT);
+  selectSection((static_cast<int>(section) + direction + count) % count);
+}
+
+void SettingsActivity::selectSection(const int index) {
+  if (index < 0 || index >= static_cast<int>(SETTINGS_SECTION_COUNT)) return;
+  section = static_cast<SettingsSection>(index);
+  rebuildSettings();
+  nav.reset(0);
+  app.clearTapFlash();
+  requestUpdate();
+}
+
+void SettingsActivity::tabActionTrampoline(const fui::ActionEvent& event, void* user) {
+  auto* self = static_cast<SettingsActivity*>(user);
+  self->tabFocused = false;  // a tap puts the focus back on the rows
+  self->selectSection(event.value);
+}
+
+bool SettingsActivity::handleButtons() {
+  if (catPose() && gpio.hasOnlyUpDownConfirm()) {
+    // Up/Down/OK only: Up from the first row lifts the focus onto the tab strip, OK there opens the next section,
+    // Down drops back into the rows. Back is the edge swipe, which arrives as Button::Back.
+    if (tabFocused) {
+      if (mappedInput.wasReleased(MappedInputManager::Button::Back)) return UiListActivity::handleButtons();
+      if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+        switchSection(1);
+        return true;
+      }
+      if (mappedInput.wasPressed(MappedInputManager::Button::Down)) {
+        tabFocused = false;
+        requestUpdate();
+      }
+      // Swallow Up/Down/OK edges and holds so the list underneath does not move.
+      return mappedInput.wasPressed(MappedInputManager::Button::Up) ||
+             mappedInput.wasPressed(MappedInputManager::Button::Down) ||
+             mappedInput.isPressed(MappedInputManager::Button::Up) ||
+             mappedInput.isPressed(MappedInputManager::Button::Down) ||
+             mappedInput.isPressed(MappedInputManager::Button::Confirm);
+    }
+    if (mappedInput.wasPressed(MappedInputManager::Button::Up) && nav.selected <= 0) {
+      tabFocused = true;
+      requestUpdate();
+      return true;
+    }
+  }
+  if (catPose()) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+      switchSection(-1);
+      return true;
+    }
+    if (mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+      switchSection(1);
+      return true;
+    }
+    // Rows move with the side buttons only; a held front button must not page the list.
+    if (mappedInput.isPressed(MappedInputManager::Button::Left) ||
+        mappedInput.isPressed(MappedInputManager::Button::Right)) {
+      return true;
+    }
+  }
+  return UiListActivity::handleButtons();
+}
+
+// Title via the base header, then the segmented category control: up to four cells around the current section,
+// the current one filled black, small arrows where more sections continue.
+void SettingsActivity::drawChrome() {
+  UiListActivity::drawChrome();
+  if (!catPose()) return;
+  const int screenW = renderer.getScreenWidth();
+  const fui::Rect strip = tabCellRect(-1);
+  const int x = strip.x;
+  const int w = strip.width;
+  const int y = strip.y;
+  const int h = strip.height;
+  const int count = static_cast<int>(SETTINGS_SECTION_COUNT);
+  const int shown = shownTabCount();
+  const int current = static_cast<int>(section);
+  const int first = firstShownTab();
+  const int textY = y + (h - renderer.getLineHeight(SMALL_FONT_ID)) / 2;
+  for (int c = 0; c < shown; ++c) {
+    const int index = first + c;
+    const fui::Rect cell = tabCellRect(c);
+    const int cx = cell.x;
+    const int cw = cell.width;
+    const bool on = index == current;
+    if (on) renderer.fillRect(cx, y, cw, h, true);
+    if (c > 0 && !on && index - 1 != current) renderer.drawLine(cx, y + 2, cx, y + h - 3, true);
+    const auto label = renderer.truncatedText(SMALL_FONT_ID, I18N.get(SETTINGS_SECTION_TITLES[index]), cw - 8,
+                                              on ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    const int tw = renderer.getTextWidth(SMALL_FONT_ID, label.c_str(), on ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    renderer.drawText(SMALL_FONT_ID, cx + (cw - tw) / 2, textY, label.c_str(), !on,
+                      on ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+  }
+  renderer.drawRoundedRect(x, y, w, h, 2, 10, true);
+  renderer.maskRoundedRectOutsideCorners(x, y, w, h, 10);
+  if (tabFocused) {
+    // Button focus on the strip: a second ring outside it (the rows keep their own highlight below).
+    renderer.drawRoundedRect(x - 4, y - 4, w + 8, h + 8, 2, 13, true);
+  }
+  const int midY = y + h / 2;
+  if (first > 0) {
+    const int xs[] = {11, 5, 11};
+    const int ys[] = {midY - 5, midY, midY + 5};
+    renderer.fillPolygon(xs, ys, 3, true);
+  }
+  if (first + shown < count) {
+    const int xs[] = {screenW - 11, screenW - 5, screenW - 11};
+    const int ys[] = {midY - 5, midY, midY + 5};
+    renderer.fillPolygon(xs, ys, 3, true);
+  }
 }
 
 void SettingsActivity::activateIndex(const int index) {
@@ -522,9 +676,11 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 void SettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(
+      fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + tabBandHeight()), 0,
+                  static_cast<int16_t>(metrics.buttonHintsHeight + previewHeight()), 0});
+  screen.spacer(static_cast<int16_t>(catPose() ? 0 : metrics.verticalSpacing));
+  const bool plainValues = catPose();
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems(); only the
   // live value text needs refreshing here, by assigning into the existing
@@ -535,7 +691,15 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     const bool checkbox = setting.type == SettingType::TOGGLE ||
                           (setting.type == SettingType::ENUM && setting.enumStringValues.empty() &&
                            labels.size() == 2 && labels[0] == StrId::STR_STATE_OFF && labels[1] == StrId::STR_STATE_ON);
-    if (checkbox && (setting.valuePtr || setting.valueGetter)) {
+    if (checkbox && plainValues && (setting.valuePtr || setting.valueGetter)) {
+      // Design: on/off reads as text like every other value.
+      const bool checked = setting.valuePtr ? SETTINGS.*(setting.valuePtr) != 0 : setting.valueGetter() != 0;
+      rowValues_[i] = checked ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
+      rowItems_[i].value = rowValues_[i].c_str();
+    } else if (setting.type == SettingType::ACTION && plainValues) {
+      rowValues_[i] = ">";  // opens a sub-screen
+      rowItems_[i].value = rowValues_[i].c_str();
+    } else if (checkbox && (setting.valuePtr || setting.valueGetter)) {
       const bool checked = setting.valuePtr ? SETTINGS.*(setting.valuePtr) != 0 : setting.valueGetter() != 0;
       rowValues_[i].clear();
       GUI.setCheckboxRow(rowItems_[i], checked);
@@ -553,10 +717,42 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   props.valueInset = 8;               // air between the value and the row edge
   // Touch uses the standard list sizing, as in Bluetooth; buttons keep compact labels.
   // maxLines also marks smallText as explicit so the list does not replace it with bodyText.
-  props.labelText = mappedInput.hasTouch() ? screen.theme().bodyText : screen.theme().smallText;
+  props.labelText = mappedInput.hasTouch() || plainValues ? screen.theme().bodyText : screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
   screen.list(props);
+
+  if (catPose()) {
+    // The tab cells drawn by drawChrome become touch targets of the shared interaction table.
+    const int first = firstShownTab();
+    for (int c = 0; c < shownTabCount(); ++c) {
+      screen.frame().hit(tabCellRect(c), ACTION_TAB, static_cast<int16_t>(first + c), fui::InputTouch);
+    }
+  }
+
+  if (previewHeight() > 0) {
+    // Dashed preview box above the hints: "Preview" caption, then a sample line in the reading font.
+    const int boxX = 16;
+    const int boxW = renderer.getScreenWidth() - 32;
+    const int boxH = previewHeight() - 10;
+    const int boxY = renderer.getScreenHeight() - metrics.buttonHintsHeight - previewHeight();
+    for (int dx = 0; dx < boxW; dx += 8) {
+      const int len = std::min(4, boxW - dx);
+      renderer.fillRect(boxX + dx, boxY, len, 1, true);
+      renderer.fillRect(boxX + dx, boxY + boxH - 1, len, 1, true);
+    }
+    for (int dy = 0; dy < boxH; dy += 8) {
+      const int len = std::min(4, boxH - dy);
+      renderer.fillRect(boxX, boxY + dy, 1, len, true);
+      renderer.fillRect(boxX + boxW - 1, boxY + dy, 1, len, true);
+    }
+    int ty = boxY + 8;
+    renderer.drawText(SMALL_FONT_ID, boxX + 12, ty, tr(STR_PREVIEW), true);
+    ty += renderer.getLineHeight(SMALL_FONT_ID) + 2;
+    const int readerFont = SETTINGS.getReaderFontId();
+    const auto sample = renderer.truncatedText(readerFont, tr(STR_PREVIEW_SAMPLE), boxW - 24);
+    renderer.drawText(readerFont, boxX + 12, ty, sample.c_str(), true);
+  }
 }
 
 void SettingsActivity::drawFooter() {
@@ -564,6 +760,12 @@ void SettingsActivity::drawFooter() {
   const bool picker =
       selected >= 0 && selected < static_cast<int>(settings.size()) &&
       (settings[selected].type == SettingType::ACTION || settings[selected].nameId == StrId::STR_TIME_TO_SLEEP);
+  if (catPose()) {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), picker ? tr(STR_SELECT) : tr(STR_CHANGE),
+                                              tr(STR_SECTION_PREV), tr(STR_SECTION_NEXT));
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    return;
+  }
   const auto labels =
       mappedInput.mapLabels(tr(STR_BACK), picker ? tr(STR_SELECT) : tr(STR_TOGGLE), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
