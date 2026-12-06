@@ -1,0 +1,3 @@
+# Build scripts apply these with `git apply`, which rejects CRLF patches
+# against the LF library sources (Windows checkouts with core.autocrlf=true).
+*.patch text eol=lf
