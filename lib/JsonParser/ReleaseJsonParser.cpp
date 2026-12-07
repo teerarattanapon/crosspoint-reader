@@ -79,7 +79,9 @@ void ReleaseJsonParser::sOnKey(void* ctx, const char* key, size_t len) {
       if (self->assetDepth == 1) {
         if (len == 4 && memcmp(key, "name", 4) == 0)
           self->lastKey = LastKey::ASSET_NAME;
-        else if (len == 20 && memcmp(key, "browser_download_url", 20) == 0)
+        else if (!self->useApiAssetUrl && len == 20 && memcmp(key, "browser_download_url", 20) == 0)
+          self->lastKey = LastKey::ASSET_URL;
+        else if (self->useApiAssetUrl && len == 3 && memcmp(key, "url", 3) == 0)
           self->lastKey = LastKey::ASSET_URL;
         else if (len == 4 && memcmp(key, "size", 4) == 0)
           self->lastKey = LastKey::ASSET_SIZE;

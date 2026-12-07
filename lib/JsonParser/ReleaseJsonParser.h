@@ -18,6 +18,13 @@ class ReleaseJsonParser {
   // Release-asset filename to match (default "firmware.bin").
   void setFirmwareAssetName(const char* name);
 
+  // Report the asset's API URL ("url", api.github.com/.../releases/assets/<id>)
+  // instead of browser_download_url. Fetching it with
+  // "Accept: application/octet-stream" redirects straight to the asset CDN and
+  // skips github.com, whose 302 carries a >4 KB Content-Security-Policy header
+  // line that the HTTP client rejects (MAX_LINE 4096).
+  void setUseApiAssetUrl(bool use) { useApiAssetUrl = use; }
+
   bool foundTag() const;
   bool foundFirmware() const;
   const char* getTagName() const;
@@ -70,4 +77,5 @@ class ReleaseJsonParser {
   size_t currentAssetSize;
 
   char firmwareAssetName[48];
+  bool useApiAssetUrl = false;
 };

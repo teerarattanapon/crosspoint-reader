@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
@@ -38,6 +39,10 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
   ReleaseJsonParser& releaseParser = *releaseParserPtr;
   releaseParser.setFirmwareAssetName("");
+  // Download via the asset API URL: github.com/.../releases/download answers
+  // with a Content-Security-Policy line over the client's 4 KB header-line
+  // limit, so that request fails with status -1 before the redirect.
+  releaseParser.setUseApiAssetUrl(true);
   // Each board updates from crosspoint-<version>-<device>.bin. The combined
   // C3 image uses x3-x4; other asset suffixes match their firmware board tag.
   const bool isX4 = board_tag::boardNameLen() == 2 && memcmp(board_tag::boardName(), "x4", 2) == 0;
@@ -174,6 +179,9 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   // the inactive OTA slot, but esp_ota_abort() below means it never becomes
   // the boot target.
   board_tag::Scanner tagScanner;
+  // The asset API URL serves JSON metadata unless asked for the binary. The
+  // header stays with api.github.com; the CDN hop does not need it.
+  const std::vector<HttpDownloader::Header> otaHeaders = {{"Accept", "application/octet-stream"}};
   const bool fetchOk = HttpDownloader::fetchUrl(otaUrl, [&](const uint8_t* data, size_t len) {
     if (hdrLen < sizeof(hdr)) {
       const size_t take = std::min(len, sizeof(hdr) - hdrLen);
@@ -212,7 +220,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
       }
     }
     return true;
-  });
+  }, "", "", otaHeaders);
 
   if (wrongChip || tagScanner.mismatch()) {
     LOG_ERR("OTA", "Firmware install aborted: wrong device");
