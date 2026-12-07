@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "name": "CrossPoint Reader (ไทย)",
+  "name_en": "CrossPoint Reader fork for Xteink X4",
+  "type": "app",
+  "stack": "ESP32-C3 · PlatformIO · e-ink",
+  "icon": "src/images/Logo120.png",
+  "brd": "SCOPE.md",
+  "updated": "2026-12-07T12:00:00+07:00",
+  "next": "OTA แก้แล้ว (ดาวน์โหลดผ่าน asset API URL; X4 อัปเดตสำเร็จ) — ยังไม่ commit; ต่อไป: bump 2.0.2, commit, แฟลช 2.0.2-rc ผ่าน USB ทั้ง X4/Sticky แล้วออก release 2.0.2 ทดสอบ OTA",
+  "working_on": null,
+  "status_legend": {
+    "todo": "ยังไม่เริ่ม",
+    "doing": "กำลังทำ / ทำไปบางส่วน (นับครึ่ง)",
+    "done": "โค้ดเสร็จ build ผ่าน แต่ผู้ใช้ยังไม่ได้ยืนยันบนเครื่อง X4",
+    "verified": "ผู้ใช้ใช้งานบนเครื่อง X4 จริงแล้ว",
+    "dropped": "ตัดออกจากขอบเขต (ไม่นับ)"
+  },
+  "milestones": [
+    {
+      "id": "M1",
+      "name": "ภาษาไทย",
+      "weight": 30,
+      "items": [
+        {
+          "title": "ตัดคำไทยด้วยพจนานุกรม DAWG",
+          "brd": "Thai",
+          "status": "done"
+        },
+        {
+          "title": "พจนานุกรมผู้ใช้บน SD (thai_dict.txt)",
+          "brd": "Thai",
+          "status": "done"
+        },
+        {
+          "title": "วางสระและวรรณยุกต์ซ้อนถูกตำแหน่ง",
+          "brd": "Thai",
+          "status": "done"
+        },
+        {
+          "title": "เมนูภาษาไทย",
+          "brd": "i18n",
+          "status": "done"
+        },
+        {
+          "title": "แป้นพิมพ์ภาษาไทย (เกษมณี)",
+          "status": "done",
+          "note": "build ผ่าน default + sticky (2026-12-06) ยังไม่ได้แฟลช"
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "name": "อัปเดตผ่าน WiFi",
+      "weight": 20,
+      "items": [
+        {
+          "title": "OTA จาก GitHub release ของ fork",
+          "brd": "OTA",
+          "status": "done",
+          "note": "แก้ความเสถียรใน 1.2.3 และหน้าจอ progress ใน 1.2.5"
+        },
+        {
+          "title": "แก้ขนาดพาร์ทิชันให้พอกับ firmware",
+          "brd": "partitions",
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "name": "ฟีเจอร์ของ fork",
+      "weight": 25,
+      "items": [
+        {
+          "title": "ธีม CatPose (หน้าแรกมีปกเล่มล่าสุด)",
+          "brd": "1.2.4",
+          "status": "done"
+        },
+        {
+          "title": "เกม TRETIS, Sudoku, Cat Run + คะแนนสูงสุด",
+          "brd": "1.2.2",
+          "status": "dropped",
+          "note": "ตัดออกตอนพอร์ตขึ้น upstream 2.x (789c0cb6) ยังอยู่ใน backup/main-1.2.5"
+        },
+        {
+          "title": "ล็อกจอด้วย PIN 4 หลัก",
+          "brd": "1.2.2",
+          "status": "done"
+        },
+        {
+          "title": "build ลดขนาด (-Os, LOG_LEVEL=0)",
+          "brd": "1.2.2",
+          "status": "done"
+        },
+        {
+          "title": "หน้าจอ CatPose ตามแบบ 7 หน้า (เมนูอ่าน, เลือกบท, ตั้งค่า, คลัง, ไฟล์, เว็บ)",
+          "status": "done",
+          "note": "Builds (flash 84.2%) and flashed to the X4. Waiting for the user to check each screen on the device",
+          "updated": "2026-12-06T20:39:03+07:00",
+          "next": "Flash it and test each screen on the X4",
+          "brd": ""
+        },
+        {
+          "title": "CatPose บน reTerminal Sticky (จอสัมผัส + 3 ปุ่ม)",
+          "status": "done",
+          "note": "build ผ่านทั้ง default และ sticky (2026-12-06) ยังไม่ได้แฟลช รอผู้ใช้ลองบนเครื่อง"
+        },
+        {
+          "title": "หมุนจออัตโนมัติบน Sticky (IMU)",
+          "status": "doing",
+          "note": "อ่าน gravity จาก IMU 4Hz, นิ่ง 1s ถึงหมุน, ไม่หมุนตอนวางราบ; เฉพาะ EPUB reader; setting autoRotate (ซ่อนถ้าไม่มี IMU). เขียนโค้ดแล้ว ยังไม่ build; ต้อง calibrate แกนบนเครื่อง",
+          "updated": "2026-12-07T13:00:00+07:00",
+          "next": "build env sticky, แฟลช, หมุนเครื่อง 4 ทิศดู log แล้วแก้ kOrientationForUpAxis"
+        }
+      ]
+    },
+    {
+      "id": "M4",
+      "name": "งานค้าง",
+      "weight": 25,
+      "items": [
+        {
+          "title": "ดึงของใหม่จาก upstream/develop",
+          "brd": "-",
+          "status": "done",
+          "note": "main = upstream 2.x + พอร์ต 789c0cb6; build ผ่าน (Flash 95.5%) และแฟลชลง X4 แล้ว 2026-12-06 รอผู้ใช้ทดสอบบนเครื่อง"
+        },
+        {
+          "title": "เลือก EPUB แบบเห็นปก",
+          "brd": "README",
+          "status": "todo"
+        },
+        {
+          "title": "ฟอนต์ที่ผู้ใช้ใส่เอง",
+          "brd": "README",
+          "status": "todo"
+        },
+        {
+          "title": "รองรับ UTF เต็มรูปแบบ",
+          "brd": "README",
+          "status": "todo"
+        },
+        {
+          "title": "แสดง % ของตอนบนแถบสถานะ",
+          "brd": "user",
+          "status": "doing",
+          "note": "โค้ดแก้แล้ว (ยังไม่ commit): ตัวเลือก Chapter Progress Percentage ค่าเริ่มต้นเปิด แสดง \"3/12  25%  เล่ม 1%\" ยังไม่ได้ build"
+        },
+        {
+          "title": "หน้าแรก CatPose แบบเลื่อนปก (◀ ▶)",
+          "brd": "user",
+          "status": "doing",
+          "note": "โค้ดเขียนแล้ว ยังไม่ commit ยังไม่ build; แบบ: https://claude.ai/artifact/9hD2mgfZJExJ5pN6Cpahn6"
+        }
+      ]
+    }
+  ]
+}
