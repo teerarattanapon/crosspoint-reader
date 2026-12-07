@@ -38,7 +38,19 @@ class HalTiltSensor {
 
   mutable unsigned long _lastPollMs = 0;
 
-  bool readGyro(float& gx, float& gy, float& gz) const;
+  // Auto-rotate: gravity direction in the screen plane -> reader orientation.
+  int8_t _gravityCandidate = -1;         // Orientation the device currently points at, -1 = none / flat
+  unsigned long _gravitySinceMs = 0;     // When _gravityCandidate last changed
+  int8_t _rotateEvent = -1;              // Consumed by takeAutoOrientation()
+  int8_t _lastEmitted = -1;              // Last orientation reported, so a held pose fires once
+  unsigned long _lastGravityPollMs = 0;
+  static constexpr unsigned long GRAVITY_POLL_MS = 250;   // 4 Hz is plenty for a held book
+  static constexpr unsigned long ROTATE_STABLE_MS = 1000; // Pose must hold this long before turning
+  static constexpr float FLAT_LIMIT_G = 0.55f;            // In-plane gravity below this (~33 deg tilt) = lying flat
+  static constexpr float AXIS_MARGIN_G = 0.25f;           // Dominant axis must lead by this (hysteresis near 45 deg)
+
+  bool readSample(float& ax, float& ay, float& gx, float& gy, float& gz) const;
+  void updateGravity(float ax, float ay, unsigned long now);
 
  public:
   // Call after BoardConfig has selected the active device.
@@ -54,7 +66,12 @@ class HalTiltSensor {
   bool isAvailable() const { return _available; }
 
   // Poll the accelerometer and update tilt gesture state.
-  void update(const uint8_t mode, const uint8_t orientation, const bool inReader);
+  // autoRotate keeps the IMU awake and tracks gravity for takeAutoOrientation().
+  void update(const uint8_t mode, const uint8_t orientation, const bool inReader, const bool autoRotate = false);
+
+  // Returns the orientation (CrossPointOrientation) the device has been held
+  // in for ROTATE_STABLE_MS, once per change; -1 when there is nothing new.
+  int takeAutoOrientation();
 
   // Returns true once per tilt-forward gesture (next page direction).
   // Consumed on read — subsequent calls return false until next gesture.

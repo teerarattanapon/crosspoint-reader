@@ -318,7 +318,10 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
   // entry: a failed probe on one boot must not drop the saved value.
   if (!halTiltSensor.isAvailable()) {
     v.erase(
-        std::remove_if(v.begin(), v.end(), [](const SettingInfo& s) { return s.nameId == StrId::STR_TILT_PAGE_TURN; }),
+        std::remove_if(v.begin(), v.end(),
+                       [](const SettingInfo& s) {
+                         return s.nameId == StrId::STR_TILT_PAGE_TURN || s.nameId == StrId::STR_AUTO_ROTATE;
+                       }),
         v.end());
   }
   // Clock settings need the RTC, as on the device (ClockSettingsActivity).

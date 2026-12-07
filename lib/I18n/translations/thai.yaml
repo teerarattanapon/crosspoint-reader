@@ -605,6 +605,7 @@ STR_CRASH_DESCRIPTION: "บันทึกรายงานโดยละเ�
 STR_CRASH_REASON: "สาเหตุ:"
 STR_CRASH_NO_REASON: "(ไม่มีการบันทึกสาเหตุ)"
 STR_TILT_PAGE_TURN: "เอียงเครื่องเพื่อพลิกหน้า"
+STR_AUTO_ROTATE: "หมุนจออัตโนมัติ"
 STR_KB_HINT_MOVE_CURSOR: "กดซ้ายหรือขวาเพื่อเลื่อนเคอร์เซอร์"
 STR_KB_HINT_RETURN_CURSOR: "กดซ้ายเพื่อกลับไปตำแหน่งเคอร์เซอร์"
 STR_KB_HINT_HIDE_PASSWORD: "กดขวาค้างแล้วกด [***] เพื่อซ่อนรหัสผ่าน"

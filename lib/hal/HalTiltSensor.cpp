@@ -2,11 +2,29 @@
 
 #include <Logging.h>
 
+#include <cmath>
+
 HalTiltSensor halTiltSensor;  // Singleton instance
 
-bool HalTiltSensor::readGyro(float& gx, float& gy, float& gz) const {
+namespace {
+// Reader orientation for the in-plane axis that points up (reads +1 g).
+// Index: 0 = +X, 1 = -X, 2 = +Y, 3 = -Y. Measured on a reTerminal Sticky
+// (upright portrait reads a ~ (-0.9, 0.3); turned 90 deg clockwise, (-0.2, -0.8)).
+// The two landscape entries were confirmed on the device: turning the Sticky
+// clockwise from portrait needs LANDSCAPE_CCW.
+constexpr int8_t kOrientationForUpAxis[4] = {
+    CrossPointOrientation::INVERTED,
+    CrossPointOrientation::PORTRAIT,
+    CrossPointOrientation::LANDSCAPE_CW,
+    CrossPointOrientation::LANDSCAPE_CCW,
+};
+}  // namespace
+
+bool HalTiltSensor::readSample(float& ax, float& ay, float& gx, float& gy, float& gz) const {
   Imu::Sample sample;
   if (!_sdkImu.read(sample)) return false;
+  ax = sample.ax;
+  ay = sample.ay;
   gx = sample.gx;
   gy = sample.gy;
   gz = sample.gz;
@@ -67,22 +85,64 @@ bool HalTiltSensor::deepSleep() {
   return true;
 }
 
-void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const bool inReader) {
+void HalTiltSensor::updateGravity(const float ax, const float ay, const unsigned long now) {
+  const float fx = fabsf(ax);
+  const float fy = fabsf(ay);
+  int8_t candidate = -1;  // flat (on a table, or reading lying down): never rotate
+  if (sqrtf(ax * ax + ay * ay) >= FLAT_LIMIT_G) {
+    if (fx > fy + AXIS_MARGIN_G) {
+      candidate = kOrientationForUpAxis[ax > 0 ? 0 : 1];
+    } else if (fy > fx + AXIS_MARGIN_G) {
+      candidate = kOrientationForUpAxis[ay > 0 ? 2 : 3];
+    } else {
+      candidate = _gravityCandidate;  // near the 45 degree diagonal: keep the current pose
+    }
+  }
+
+  if (candidate != _gravityCandidate) {
+    _gravityCandidate = candidate;
+    _gravitySinceMs = now;
+    LOG_INF("GYR", "Auto-rotate pose: a=(%.2f, %.2f) -> %d", ax, ay, candidate);
+    return;
+  }
+
+  if (candidate >= 0 && candidate != _lastEmitted && (now - _gravitySinceMs) >= ROTATE_STABLE_MS) {
+    _rotateEvent = candidate;
+    _lastEmitted = candidate;
+    _hadActivity = true;
+    // Turning the device can read as a flick on the gyro: drop page turns from it.
+    _tiltForwardEvent = false;
+    _tiltBackEvent = false;
+    _lastTiltMs = now;
+    LOG_INF("GYR", "Auto-rotate to %d", candidate);
+  }
+}
+
+int HalTiltSensor::takeAutoOrientation() {
+  const int val = _rotateEvent;
+  _rotateEvent = -1;
+  return val;
+}
+
+void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const bool inReader,
+                           const bool autoRotate) {
   if (!_available) {
     return;
   }
 
-  // State machine: wake up or sleep based on the enabled flag
-  if ((mode != CrossPointTiltPageTurn::TILT_OFF) && !_isAwake) {
+  const bool tiltOn = mode != CrossPointTiltPageTurn::TILT_OFF;
+  const bool wanted = tiltOn || autoRotate;
+  // State machine: wake up or sleep based on the enabled features
+  if (wanted && !_isAwake) {
     _isAwake = wake();
     return;
-  } else if ((mode == CrossPointTiltPageTurn::TILT_OFF) && _isAwake) {
+  } else if (!wanted && _isAwake) {
     _isAwake = !deepSleep();
     return;
   }
 
   // If disabled, skip the rest of the polling logic and avoid unnecessary I2C traffic in non-reader activities
-  if ((mode == CrossPointTiltPageTurn::TILT_OFF) || !inReader) {
+  if (!wanted || !inReader) {
     return;
   }
 
@@ -92,15 +152,25 @@ void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const 
     return;
   }
 
-  if ((now - _lastPollMs) < POLL_INTERVAL_MS) {
+  const bool gyroDue = tiltOn && (now - _lastPollMs) >= POLL_INTERVAL_MS;
+  const bool gravityDue = autoRotate && (now - _lastGravityPollMs) >= GRAVITY_POLL_MS;
+  if (!gyroDue && !gravityDue) {
+    return;
+  }
+
+  float ax, ay, gx, gy, gz;
+  if (!readSample(ax, ay, gx, gy, gz)) {
+    return;
+  }
+
+  if (gravityDue) {
+    _lastGravityPollMs = now;
+    updateGravity(ax, ay, now);
+  }
+  if (!gyroDue) {
     return;
   }
   _lastPollMs = now;
-
-  float gx, gy, gz;
-  if (!readGyro(gx, gy, gz)) {
-    return;
-  }
 
   // Map the gyro axis to left/right tilt based on reader orientation.
   // On the X3 PCB: X axis = left/right in portrait, Y axis = left/right in landscape.

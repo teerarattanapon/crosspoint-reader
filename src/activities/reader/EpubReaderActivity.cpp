@@ -671,6 +671,18 @@ void EpubReaderActivity::loop() {
     return;
   }
 
+  // Auto-rotate: the IMU reports a pose held for a second, once per change, so
+  // a manual orientation pick stays until the device is turned again.
+  // Left pending while a chapter builds, so the turn is not lost.
+  if (SETTINGS.autoRotate && !(section && section->isBuilding())) {
+    const int pose = halTiltSensor.takeAutoOrientation();
+    if (pose >= 0 && pose != SETTINGS.orientation) {
+      applyOrientation(static_cast<uint8_t>(pose));
+      requestUpdate();
+      return;
+    }
+  }
+
   constexpr unsigned long IDLE_PREWARM_DEBOUNCE_MS = 400;
   {
     RenderLock lock(RenderLock::Mode::Try);
